@@ -1,4 +1,21 @@
-# v0.9.3
+# v0.9.4 · Prism 账号管理
+
+这是 Prism 集成 fork 的首个版本。已在 Windows 上用 Antigravity 2.37.0 和 Obsidian Prism 1.0.9-beta.2 验证。
+
+- 顶栏「账号切换」打开沿用 Prism 配色、字体和圆角的账号面板。可以查看已登记账号、手动切号和编辑自动切号规则。
+- Prism 负责显示上下文和用量。Context Viewer 在 Prism 模式下暂停重复采集，按需检查自动切号所需的额度。
+- 切号重启后核验当前登录账号，再显示成功或回滚结果。启动时预先使用账号布局，避免 Prism 挂载前短暂显示默认看板。
+- GitHub 入口、问题反馈和更新源指向本 fork。
+
+安装 Obsidian Prism 后，解压对应平台的发布包，在解压目录运行 `node cli.js check` 和 `node cli.js install --disk-only`。通过 Prism 配置的快捷方式重开 Antigravity。
+
+This is the first release of the Prism integration fork. It adds a Prism-themed account panel, preserves Context Viewer’s account switching and rules, reports the verified result after restart, and suppresses the default dashboard while Prism attaches. Obsidian Prism is installed separately. Verified on Windows with Antigravity 2.37.0 and Obsidian Prism 1.0.9-beta.2.
+
+Sources and credits are available in [Contributors](CONTRIBUTORS.md) and [Third-party notices](THIRD_PARTY_NOTICES.md).
+
+---
+
+## 上游 v0.9.3 记录
 
 [English](#english)
 
