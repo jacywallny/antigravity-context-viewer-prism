@@ -16494,6 +16494,7 @@
 
 :host([data-prism-accounts]) :is(#badge-quota, #badge, #badge-speed, #badge-tokens, #badge-cli,
   #badge-overflow, #badge-dock-wake, #ctx-tabs-bar, #panel .panel-title-text,
+  #ctx-radial-orb, #ctx-radial-layer,
   #ctx-accounts-switch-section > .quota-subsec-header > .quota-subsec-title,
   #btn-open-right-panel, #btn-quick-settings, #theme-toggle, #panel-tokens, #panel-quota, #ctx-shared-pools-section) {
   display: none !important;

@@ -219,6 +219,40 @@ test('Prism checks a pending restart and displays the verified failure after rol
   }
 });
 
+test('Prism startup suppresses the default dashboard until Prism attaches or the startup window expires', () => {
+  let now = Date.now();
+  let prismAttached = false;
+  let scans = 0;
+  const h = harness(session(), {
+    Date: class extends Date {
+      static now() { return now; }
+    },
+    window: {
+      __AGContextMeterBootBackend: { prismExpected: true },
+      __APP_CONFIG__: { csrfToken: 'test' },
+      contextMeterAPI: { scan: async () => { scans++; return { ok: false }; } }
+    }
+  }, () => prismAttached);
+  const api = h.sandbox.__AGContextMeter;
+  try {
+    assert.equal(h.host.getAttribute('data-prism-accounts'), '');
+    assert.equal(scans, 0);
+    now += 4000;
+    prismAttached = true;
+    h.tick();
+    now += 7000;
+    h.tick();
+    assert.equal(h.host.getAttribute('data-prism-accounts'), '');
+    assert.equal(scans, 0);
+    prismAttached = false;
+    h.tick();
+    assert.equal(h.host.getAttribute('data-prism-accounts'), null);
+    assert.equal(scans, 1);
+  } finally {
+    api.dispose();
+  }
+});
+
 test('帖子 #124：会话费用栏展示最近未知调用折算和混合会话总额', () => {
   const h = harness();
   const api = h.sandbox.__AGContextMeter;

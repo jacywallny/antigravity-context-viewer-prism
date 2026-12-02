@@ -184,7 +184,9 @@ function buildBootBackendPayload() {
     backendSource: 'electron-ipc',
     pid: process.pid,
     startedAt: MAIN_STARTED_AT,
-    capabilities: { ...MAIN_CAPABILITIES }
+    capabilities: { ...MAIN_CAPABILITIES },
+    prismExpected: Boolean(app?.commandLine?.hasSwitch('remote-debugging-port'))
+      && fs.existsSync(path.join(os.homedir(), '.gemini', 'config', 'plugins', 'obsidian-prism', 'plugin.json'))
   };
 }
 

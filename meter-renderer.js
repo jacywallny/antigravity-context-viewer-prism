@@ -6,6 +6,8 @@
   if ((location.protocol !== 'https:' && location.protocol !== 'http:') || location.hostname !== '127.0.0.1') return;
 
   const HOT_RELOAD_SCROLL_IDS = ['panel', 'panel-tokens', 'panel-quota', 'ctx-model-list', 'view-quota', 'quota-view-body'];
+  // Prism attaches after Electron starts. Use the account-only layout while it loads.
+  const waitForPrismUntil = globalThis.window?.__AGContextMeterBootBackend?.prismExpected ? Date.now() + 10000 : 0;
 
   // 在替换或重载旧实例之前捕获当前打开面板、滚动位置与未保存设置草稿（同时兼容无 captureHotReloadState 的旧版本）
   let inheritedHotReloadState = null;
@@ -354,6 +356,7 @@
     'data-theme',
     'data-panel-tone',
     'data-occupancy',
+    'data-prism-accounts',
     'data-marketplace-active',
     'data-quick-menu-style',
     'data-compacting'
@@ -371,6 +374,7 @@
 
   const host = document.createElement('div');
   host.id = 'ag-context-meter';
+  if (prismAccountsOnly()) host.setAttribute('data-prism-accounts', '');
   host.setAttribute('data-layout', 'wide');
   host.setAttribute('data-dock', dockPosition);
   host.setAttribute('data-topbar-mode', topbarMode);
@@ -16964,6 +16968,7 @@
 
 :host([data-prism-accounts]) :is(#badge-quota, #badge, #badge-speed, #badge-tokens, #badge-cli,
   #badge-overflow, #badge-dock-wake, #ctx-tabs-bar, #panel .panel-title-text,
+  #ctx-radial-orb, #ctx-radial-layer,
   #ctx-accounts-switch-section > .quota-subsec-header > .quota-subsec-title,
   #btn-open-right-panel, #btn-quick-settings, #theme-toggle, #panel-tokens, #panel-quota, #ctx-shared-pools-section) {
   display: none !important;
@@ -40941,7 +40946,7 @@ let activeCnyTimerId = null;
   }
 
   function prismAccountsOnly() {
-    return Boolean(document.documentElement?.hasAttribute?.('data-ag-prism'));
+    return Date.now() < waitForPrismUntil || Boolean(document.documentElement?.hasAttribute?.('data-ag-prism'));
   }
 
   el('badge-prism-accounts')?.addEventListener('click', () => {
@@ -70987,6 +70992,7 @@ function initCrossSessionInsightsControls() {
   let autoSwitchDebounceTimer = null;
   let nextRestartStatusCheckAt = 0;
   let restartStatusCheckInFlight = false;
+  let prismModeActive = false;
   function tick() {
     if (state.disposed || (globalThis.__AGContextMeterActiveHost && globalThis.__AGContextMeterActiveHost !== host)) {
       earlyForceDispose();
@@ -70997,7 +71003,8 @@ function initCrossSessionInsightsControls() {
       void syncQuotaFromHost(true, { silent: true });
     }
     const prismActive = prismAccountsOnly();
-    if (prismActive !== (host.getAttribute('data-prism-accounts') !== null)) {
+    if (prismActive !== prismModeActive) {
+      prismModeActive = prismActive;
       if (prismActive) host.setAttribute('data-prism-accounts', '');
       else host.removeAttribute('data-prism-accounts');
       const panelLabel = prismActive ? 'accounts.prismHeading' : 'panel.ctx.aria';
@@ -71005,7 +71012,7 @@ function initCrossSessionInsightsControls() {
       el('panel')?.setAttribute('aria-label', t(panelLabel));
       ensureComposerStatusBarMounted();
       renderTurnFooterStats();
-      showPanel('none');
+      if (prismActive) showPanel('none');
       if (prismActive) {
         void refreshAccountsOverview({ silent: true }).then(() => scheduleQuotaAutoRefresh());
       } else {
@@ -71354,7 +71361,7 @@ if (typeof dismissNextPromptSuggestion === 'function') dismissNextPromptSuggesti
   }
 
   globalThis.__AGContextMeter = {
-    buildId: '404321959aa0c7f6',
+    buildId: 'adf912a6b642cfe6',
     version: METER_RENDERER_VERSION,
     ensureAlive: () => {
       if (state.disposed) return false;
