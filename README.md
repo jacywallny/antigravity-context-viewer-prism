@@ -4,6 +4,12 @@
 
 给 Antigravity 桌面客户端补上上下文和用量信息. 方便查看当前会话用了多少上下文. 各模型还剩多少额度. 以及历史 Token 消耗.
 
+## 与 Obsidian Prism 搭配
+
+先按 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) 的说明安装主题，再从本分支运行 `node cli.js install --disk-only`。通过 Prism 设置的 Antigravity 快捷方式重开客户端。检测到 Prism 后，顶栏显示「账号切换」，打开原有的账号管理、手动切号和自动切号规则。Prism 负责显示上下文和额度，Context Viewer 停止会话统计轮询，并仅在自动切号已启用或用户请求刷新时查询额度。
+
+Obsidian Prism 由 RMvdesi 开发，按 GPL-3.0 发布，独立安装。此分支复用 Context Viewer 的账号功能和 Prism 的界面标记。
+
 ## 功能
 
 - **上下文监控.** 查看当前会话已用 Token 和剩余空间. 按模型分别保存上下文长度. 支持预设和自定义设置及恢复默认. 展示已保存设置与实际请求预算的区别.

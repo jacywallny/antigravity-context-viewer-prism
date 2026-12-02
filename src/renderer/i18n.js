@@ -2072,6 +2072,7 @@ const PANEL_I18N = {
   'accounts.importTools': { 'zh-CN': '导入 Tools', 'zh-TW': '匯入 Tools', en: 'Import Tools' },
   'accounts.oauthAdd': { 'zh-CN': '+ 登录添加', 'zh-TW': '+ 登入新增', en: '+ Google Sign-In' },
   'accounts.switchBtn': { 'zh-CN': '切号', 'zh-TW': '切號', en: 'Switch' },
+  'accounts.prismEntry': { 'zh-CN': '账号切换', 'zh-TW': '帳號切換', en: 'Switch account' },
   'accounts.activeTag': { 'zh-CN': '当前', 'zh-TW': '目前', en: 'Active' },
   'accounts.empty': { 'zh-CN': '暂无已登记账号，可点击“导入当前”或“登录添加”。', 'zh-TW': '暫無已登記帳號，可點擊「匯入目前帳號」或「登入新增」。', en: 'No accounts saved yet. Click Import Current or Google Sign-In.' },
   'accounts.autoSwitchEnable': { 'zh-CN': '启用阈值自动切号，默认关闭', 'zh-TW': '啟用閾值自動切號，預設關閉', en: 'Enable threshold auto-switch, off by default' },

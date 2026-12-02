@@ -16842,9 +16842,29 @@
         align-items: flex-start;
       }
     }
+#badge-prism-accounts {
+  display: none;
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts {
+  display: inline-flex !important;
+  width: auto;
+  padding-inline: 9px;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+:host([data-prism-accounts]) :is(#badge-quota, #badge, #badge-speed, #badge-tokens, #badge-cli,
+  #badge-overflow, #badge-dock-wake, #tab-ctx-session, #tab-ctx-models, #tab-ctx-speed,
+  #btn-open-right-panel, #btn-quick-settings, #panel-tokens, #panel-quota, #ctx-shared-pools-section) {
+  display: none !important;
+}
   </style>
 
-  <!-- 顶部基本单元 0: 模型额度圆环入口（工具组最左侧） -->
+  <button id="badge-prism-accounts" class="ag-unit" type="button" aria-controls="panel" aria-expanded="false"
+  data-i18n="accounts.prismEntry">账号切换</button>
+
+<!-- 顶部基本单元 0: 模型额度圆环入口（工具组最左侧） -->
 <button id="badge-quota" class="ag-unit ag-unit-quota" type="button" aria-label="模型剩余额度与重置状态"
   data-i18n-aria="badge.quota.aria" aria-expanded="false" data-quota-state="unknown" title="模型额度看板"
   data-i18n-title="quota.panel.aria">
@@ -23423,6 +23443,7 @@ const PANEL_I18N = {
   'accounts.importTools': { 'zh-CN': '导入 Tools', 'zh-TW': '匯入 Tools', en: 'Import Tools' },
   'accounts.oauthAdd': { 'zh-CN': '+ 登录添加', 'zh-TW': '+ 登入新增', en: '+ Google Sign-In' },
   'accounts.switchBtn': { 'zh-CN': '切号', 'zh-TW': '切號', en: 'Switch' },
+  'accounts.prismEntry': { 'zh-CN': '账号切换', 'zh-TW': '帳號切換', en: 'Switch account' },
   'accounts.activeTag': { 'zh-CN': '当前', 'zh-TW': '目前', en: 'Active' },
   'accounts.empty': { 'zh-CN': '暂无已登记账号，可点击“导入当前”或“登录添加”。', 'zh-TW': '暫無已登記帳號，可點擊「匯入目前帳號」或「登入新增」。', en: 'No accounts saved yet. Click Import Current or Google Sign-In.' },
   'accounts.autoSwitchEnable': { 'zh-CN': '启用阈值自动切号，默认关闭', 'zh-TW': '啟用閾值自動切號，預設關閉', en: 'Enable threshold auto-switch, off by default' },
@@ -30367,7 +30388,7 @@ try {
       const marketplaceActive = typeof opts.marketplaceActive === 'boolean'
         ? opts.marketplaceActive
         : isHostMarketplaceActive();
-      if (marketplaceActive || (!showComposerQuotaSummary && !radialBottombarEnabled)) {
+      if (prismAccountsOnly() || marketplaceActive || (!showComposerQuotaSummary && !radialBottombarEnabled)) {
         csbBar.hidden = true;
         return;
       }
@@ -31167,8 +31188,10 @@ try {
     const marketplaceActive = isHostMarketplaceActive();
     ensureComposerStatusBarMounted({ marketplaceActive });
     hostSettingsCtrl?.syncModalMount?.();
-    scheduleHostModelSync();
-    checkHostDomCompactionSignals();
+    if (!prismAccountsOnly()) {
+      scheduleHostModelSync();
+      checkHostDomCompactionSignals();
+    }
     // 进入 Customizations / Marketplace / Installed 页面时自动收起已打开面板、浮层与辅助栏
     if (enforceMarketplaceAvoidance(marketplaceActive)) {
       if (isAnyPanelOpen()) showPanel('none');
@@ -31338,6 +31361,7 @@ try {
   }
 
   function showPanel(target) {
+    if (prismAccountsOnly() && target !== 'context') target = 'none';
     if (target !== 'none' && enforceMarketplaceAvoidance()) {
       target = 'none';
     }
@@ -31448,7 +31472,7 @@ try {
         void refreshUnlockStatus();
       } else if (activeContextTab === 'speed' && !isContextSettingsView) {
         renderSpeedComparisonTab?.();
-      } else if (activeContextTab === 'accounts' && !isContextSettingsView) {
+      } else if (activeContextTab === 'accounts' && !isContextSettingsView && !prismAccountsOnly()) {
         if (typeof renderAccountsOverviewSection === 'function') renderAccountsOverviewSection();
         if (typeof refreshAccountsOverview === 'function') void refreshAccountsOverview({ silent: true });
         if (typeof renderQuotaBoard === 'function') renderQuotaBoard(Date.now(), { animate: false });
@@ -31472,6 +31496,7 @@ try {
     if (target === 'none') {
       state.orbLinkedPanel = null;
     }
+    el('badge-prism-accounts')?.setAttribute('aria-expanded', String(target === 'context' && prismAccountsOnly()));
     syncDockedPanelsAttribute();
     syncPanelPickerActiveState();
     syncDockCollapsedTopbar();
@@ -37520,7 +37545,7 @@ let activeCnyTimerId = null;
       if (typeof document?.querySelectorAll !== 'function') return;
       const existing = document.querySelectorAll('.ag-cm-turn-footer');
       const rawCalls = Array.isArray(state.sessionCalls) ? state.sessionCalls : [];
-      if (!showTurnFooterStats || rawCalls.length === 0) {
+      if (prismAccountsOnly() || !showTurnFooterStats || rawCalls.length === 0) {
         existing.forEach(n => n.remove?.());
         return;
       }
@@ -40781,11 +40806,30 @@ let activeCnyTimerId = null;
   };
 
   function openPluginAccountsTab() {
+    if (prismAccountsOnly()) {
+      activeContextAnchorId = 'badge-prism-accounts';
+      switchContextTab('accounts');
+      showPanel('context');
+      return;
+    }
     showPanel('context');
     switchContextTab('accounts');
     if (typeof refreshAccountsOverview === 'function') void refreshAccountsOverview({ silent: true });
     if (typeof renderQuotaBoard === 'function') renderQuotaBoard(Date.now(), { animate: false });
   }
+
+  function prismAccountsOnly() {
+    return Boolean(document.documentElement?.hasAttribute?.('data-ag-prism'));
+  }
+
+  el('badge-prism-accounts')?.addEventListener('click', () => {
+    if (!prismAccountsOnly()) return;
+    if (el('panel')?.hidden === false) {
+      showPanel('none');
+      return;
+    }
+    openPluginAccountsTab();
+  });
 
   function switchContextTab(tabName) {
     const normTab = tabName === 'settings' ? 'settings' : tabName;
@@ -68714,6 +68758,7 @@ function initCrossSessionInsightsControls() {
   function scheduleQuotaAutoRefresh(delayMs = null) {
     if (state.disposed) return;
     if (quotaAutoTimer) { clearTimeout(quotaAutoTimer); quotaAutoTimer = null; }
+    if (prismAccountsOnly() && !accountsUiState.overview?.autoSwitch?.enabled) return;
     const isWindowActive = host.getAttribute('data-window-active') !== 'false' && (typeof document === 'undefined' || !document.hidden);
     let interval = delayMs;
     if (!Number.isFinite(interval) || interval <= 0) {
@@ -68792,6 +68837,7 @@ function initCrossSessionInsightsControls() {
   async function syncQuotaFromHost(force = false, meta = {}) {
     if (state.disposed) return null;
     const isManual = Boolean(meta.manual);
+    if (prismAccountsOnly() && !isManual && !accountsUiState.overview?.autoSwitch?.enabled) return null;
     if (quotaInFlightPromise) {
       if ((isManual || force) && !quotaInFlightManual) {
         if (isManual) triggerQuotaRefreshIconSpin();
@@ -70817,12 +70863,26 @@ function initCrossSessionInsightsControls() {
       autoSwitchWaitingIdle = false;
       void syncQuotaFromHost(true, { silent: true });
     }
+    const prismActive = prismAccountsOnly();
+    if (prismActive !== (host.getAttribute('data-prism-accounts') !== null)) {
+      if (prismActive) host.setAttribute('data-prism-accounts', '');
+      else host.removeAttribute('data-prism-accounts');
+      ensureComposerStatusBarMounted();
+      renderTurnFooterStats();
+      showPanel('none');
+      if (prismActive) {
+        void refreshAccountsOverview({ silent: true }).then(() => scheduleQuotaAutoRefresh());
+      } else {
+        hasTriggeredInitialQuotaSync = false;
+      }
+    }
     if (!host.isConnected) {
       ensureHostDocked();
     }
     if (enforceMarketplaceAvoidance()) {
       if (isAnyPanelOpen()) showPanel('none');
     }
+    if (prismActive) return;
     const prevLayout = state.layout;
     const prevRoute = state.route;
     const id = route();
@@ -71152,7 +71212,7 @@ if (typeof dismissNextPromptSuggestion === 'function') dismissNextPromptSuggesti
   }
 
   globalThis.__AGContextMeter = {
-    buildId: '6fa9255b969466ee',
+    buildId: '8036aad19fa8223a',
     version: METER_RENDERER_VERSION,
     ensureAlive: () => {
       if (state.disposed) return false;

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs'), vm = require('node:vm'), core = require('./meter-core');
 const source = fs.readFileSync(require('node:path').join(__dirname, 'meter-renderer.js'), 'utf8');
 function session(unknown = 0) { return { groups: Object.fromEntries(['user', 'assistant', 'thinking', 'tools', 'summaries', 'system', 'definitions'].map(k => [k, core.empty()])), total: { chars: 100, low: 10, high: 50 }, attachmentTotal: core.empty(), attachments: unknown ? [{ name: '<img onerror=bad>', status: 'unknown', unknownParts: ['图像 token 未知'], chars: 0, source: 'user' }] : [], unknownFiles: unknown, steps: 10, userMessages: 2, assistantMessages: 3 }; }
-function harness(scanSession = session(), extraSandbox = null) {
+function harness(scanSession = session(), extraSandbox = null, isPrismActive = () => false) {
   const elements = new Map();
   const docElements = new Map();
   const listeners = new Map();
@@ -100,7 +100,7 @@ function harness(scanSession = session(), extraSandbox = null) {
     document: {
       createElement: () => element(),
       getElementById: id => docElements.get(id) || null,
-      documentElement: { appendChild() { } },
+      documentElement: { appendChild() { }, hasAttribute: name => name === 'data-ag-prism' && isPrismActive() },
       addEventListener(type, fn) {
         if (!docListeners.has(type)) docListeners.set(type, new Set());
         docListeners.get(type).add(fn);
@@ -131,6 +131,55 @@ function harness(scanSession = session(), extraSandbox = null) {
   return { sandbox, host, pending, scans, elements, tick: () => timers[0](), flush: () => new Promise(resolve => setImmediate(resolve)), finishScan(i = 0) { scans[i].resolve({ ok: true, data: { session: scanSession, scannedAt: Date.now(), latest: null } }); } };
 }
 function response(chatModel) { return { ok: true, json: async () => ({ generatorMetadata: [{ chatModel }] }) }; }
+
+test('Prism mode opens the account panel and suppresses routine context and quota collection', async () => {
+  let prismActive = true;
+  let autoSwitchEnabled = false;
+  const h = harness(session(), null, () => prismActive);
+  let quotaRequests = 0;
+  h.sandbox.window.contextMeterAPI.getQuota = async () => {
+    quotaRequests++;
+    return { ok: false };
+  };
+  h.sandbox.window.contextMeterAPI.getAccountsOverview = async () => ({
+    ok: true, accounts: [], autoSwitch: { enabled: autoSwitchEnabled }
+  });
+  const api = h.sandbox.__AGContextMeter;
+  try {
+    h.tick();
+    await h.flush();
+    assert.equal(h.host.getAttribute('data-prism-accounts'), '');
+    assert.equal(h.scans.length, 0);
+    await api.refreshQuotaForTest(true);
+    assert.equal(quotaRequests, 0);
+
+    const entry = h.elements.get('badge-prism-accounts');
+    entry.click();
+    assert.equal(entry.getAttribute('aria-expanded'), 'true');
+    assert.equal(h.elements.get('pane-ctx-accounts').hidden, false);
+    entry.click();
+    assert.equal(entry.getAttribute('aria-expanded'), 'false');
+
+    await api.refreshQuotaForTest(true, { manual: true });
+    assert.equal(quotaRequests, 1);
+
+    prismActive = false;
+    h.tick();
+    assert.equal(h.host.getAttribute('data-prism-accounts'), null);
+    assert.equal(h.scans.length, 1);
+
+    autoSwitchEnabled = true;
+    prismActive = true;
+    h.tick();
+    await h.flush();
+    const requestsBeforeAutoSwitch = quotaRequests;
+    await api.refreshQuotaForTest(false);
+    assert.equal(quotaRequests, requestsBeforeAutoSwitch + 1);
+    assert.equal(h.scans.length, 1);
+  } finally {
+    api.dispose();
+  }
+});
 
 test('帖子 #124：会话费用栏展示最近未知调用折算和混合会话总额', () => {
   const h = harness();

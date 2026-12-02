@@ -16372,3 +16372,20 @@
         align-items: flex-start;
       }
     }
+#badge-prism-accounts {
+  display: none;
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts {
+  display: inline-flex !important;
+  width: auto;
+  padding-inline: 9px;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+:host([data-prism-accounts]) :is(#badge-quota, #badge, #badge-speed, #badge-tokens, #badge-cli,
+  #badge-overflow, #badge-dock-wake, #tab-ctx-session, #tab-ctx-models, #tab-ctx-speed,
+  #btn-open-right-panel, #btn-quick-settings, #panel-tokens, #panel-quota, #ctx-shared-pools-section) {
+  display: none !important;
+}
