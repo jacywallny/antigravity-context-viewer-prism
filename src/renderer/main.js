@@ -29912,7 +29912,9 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
     } else if (hasDraft) {
       sKey = 'unsaved';
     }
-    const label = AUTO_SWITCH_STATUS_KEYS.has(sKey) ? t(`accounts.status.${sKey}`) : sKey;
+    const label = sKey === 'restarting' && !ov.autoSwitch?.enabled
+      ? t('accounts.switchVerifying')
+      : (AUTO_SWITCH_STATUS_KEYS.has(sKey) ? t(`accounts.status.${sKey}`) : sKey);
     const isWarn = sKey === 'error' || sKey === 'save_failed' || sKey === 'unsaved' || sKey === 'no_candidates'
       || sKey === 'all_candidates_exhausted' || sKey === 'blocked_missing_pool'
       || sKey === 'blocked_missing_account' || sKey === 'blocked_untrusted_quota'
@@ -30021,7 +30023,10 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
     let displayFeedback = accountsUiState.feedback || '';
     let displayTone = accountsUiState.feedbackTone;
     if (!displayFeedback && hasRecentPersistedResult) {
-      if (lr.ok === false) {
+      if (lr.restartPending) {
+        displayFeedback = t(lr.manualRestartRequired ? 'accounts.switchManualRestart' : 'accounts.switchVerifying');
+        displayTone = 'info';
+      } else if (lr.ok === false) {
         displayFeedback = formatPersistedError(rawLastErr || t('accounts.actionFail'));
         displayTone = 'error';
       } else if (lr.ok === true && (lr.message || lr.toEmail)) {
@@ -30239,10 +30244,8 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
       resolvedNote = t('prefs.saveError', { reason: accountsUiState.autoSwitchDraft.saveErrorDetail || t('accounts.actionFail') });
     } else if (rawLastErr) {
       resolvedNote = formatPersistedError(rawLastErr);
-    } else if (lr?.ok === false && lr?.restartPending) {
-      resolvedNote = lr.message
-        ? (typeof translateBackendText === 'function' ? translateBackendText(lr.message) : lr.message)
-        : t('accounts.status.restarting');
+    } else if (lr?.restartPending) {
+      resolvedNote = t(lr.manualRestartRequired ? 'accounts.switchManualRestart' : 'accounts.switchVerifying');
     } else if (lr?.ok === false) {
       resolvedNote = formatPersistedError(t('accounts.actionFail'));
     } else if (blockedReasonText) {
@@ -30474,6 +30477,10 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
         }
         const data = res?.result;
         if (data?.ok) {
+          if (accountsUiState.overview?.autoSwitchStatus?.lastResult?.restartPending
+            && !data.autoSwitchStatus?.lastResult?.restartPending) {
+            accountsUiState.feedback = '';
+          }
           accountsUiState.loadError = null;
           accountsUiState.overview = data;
           if (!autoSwitchDraftDirty) {
@@ -30955,6 +30962,8 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
   let hasTriggeredInitialQuotaSync = false;
   let autoSwitchWaitingIdle = false;
   let autoSwitchDebounceTimer = null;
+  let nextRestartStatusCheckAt = 0;
+  let restartStatusCheckInFlight = false;
   function tick() {
     if (state.disposed || (globalThis.__AGContextMeterActiveHost && globalThis.__AGContextMeterActiveHost !== host)) {
       earlyForceDispose();
@@ -30985,6 +30994,12 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
     }
     if (enforceMarketplaceAvoidance()) {
       if (isAnyPanelOpen()) showPanel('none');
+    }
+    if (accountsUiState.overview?.autoSwitchStatus?.lastResult?.restartPending
+      && !restartStatusCheckInFlight && !accountsUiState.busy && Date.now() >= nextRestartStatusCheckAt) {
+      restartStatusCheckInFlight = true;
+      nextRestartStatusCheckAt = Date.now() + 5000;
+      void refreshAccountsOverview({ silent: true }).finally(() => { restartStatusCheckInFlight = false; });
     }
     if (prismActive) return;
     const prevLayout = state.layout;

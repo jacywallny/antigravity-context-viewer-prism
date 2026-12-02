@@ -2170,6 +2170,8 @@ const PANEL_I18N = {
   'accounts.status.cooldown': { 'zh-CN': '已开启 · 冷却保护中', 'zh-TW': '已開啟 · 冷卻保護中', en: 'Enabled · Cooldown' },
   'accounts.status.switching': { 'zh-CN': '已开启 · 切号中', 'zh-TW': '已開啟 · 切號中', en: 'Enabled · Switching' },
   'accounts.status.restarting': { 'zh-CN': '已开启 · 重启生效中', 'zh-TW': '已開啟 · 重啟生效中', en: 'Enabled · Restarting' },
+  'accounts.switchVerifying': { 'zh-CN': '正在等待重启并核验账号…', 'zh-TW': '正在等待重啟並驗證帳號…', en: 'Waiting for restart and account verification…' },
+  'accounts.switchManualRestart': { 'zh-CN': '请完全退出并重新打开 Antigravity，插件会核验切换结果。', 'zh-TW': '請完全結束並重新開啟 Antigravity，外掛將驗證切換結果。', en: 'Quit and reopen Antigravity to verify the account switch.' },
   'accounts.status.no_candidates': { 'zh-CN': '已开启 · 受阻 · 缺少候选账号', 'zh-TW': '已開啟 · 受阻 · 缺少候選帳號', en: 'Enabled · Blocked · No candidates' },
   'accounts.status.all_candidates_exhausted': { 'zh-CN': '已开启 · 受阻 · 备选账号均不足', 'zh-TW': '已開啟 · 受阻 · 備選帳號皆不足', en: 'Enabled · Blocked · Exhausted' },
   'accounts.status.blocked_untrusted_quota': { 'zh-CN': '已开启 · 受阻 · 数据不可信已跳过', 'zh-TW': '已開啟 · 受阻 · 資料不可信已跳過', en: 'Enabled · Blocked · Untrusted' },

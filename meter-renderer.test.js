@@ -181,6 +181,44 @@ test('Prism mode opens the account panel and suppresses routine context and quot
   }
 });
 
+test('Prism checks a pending restart and displays the verified failure after rollback', async () => {
+  const h = harness(session(), null, () => true);
+  const api = h.sandbox.__AGContextMeter;
+  const overview = lastResult => ({
+    ok: true,
+    accounts: [],
+    autoSwitch: { enabled: false },
+    autoSwitchStatus: { state: 'disabled', lastResult }
+  });
+  const failure = 'Host kept the previous account after restart';
+  let checks = 0;
+  h.sandbox.window.contextMeterAPI.getAccountsOverview = async () => {
+    checks++;
+    return overview({ ok: false, restartPending: false, rolledBack: true, error: failure });
+  };
+  try {
+    await h.flush();
+    api.setAccountsOverviewForTest(overview({ ok: false, restartPending: true }));
+    const feedback = h.elements.get('ctx-acct-feedback');
+    assert.doesNotMatch(feedback.className, /is-error/);
+    assert.match(feedback.textContent, /核验账号|驗證帳號|account verification/i);
+    assert.match(h.elements.get('ctx-autoswitch-status-pill').textContent, /核验账号|驗證帳號|account verification/i);
+
+    const checksBefore = checks;
+    h.tick();
+    h.tick();
+    await h.flush();
+    assert.equal(checks, checksBefore + 1);
+    assert.match(feedback.className, /is-error/);
+    assert.ok(feedback.textContent.includes(failure));
+    h.tick();
+    assert.equal(checks, checksBefore + 1);
+    assert.equal(h.scans.length, 0);
+  } finally {
+    api.dispose();
+  }
+});
+
 test('帖子 #124：会话费用栏展示最近未知调用折算和混合会话总额', () => {
   const h = harness();
   const api = h.sandbox.__AGContextMeter;

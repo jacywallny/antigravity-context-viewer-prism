@@ -23660,6 +23660,8 @@ const PANEL_I18N = {
   'accounts.status.cooldown': { 'zh-CN': '已开启 · 冷却保护中', 'zh-TW': '已開啟 · 冷卻保護中', en: 'Enabled · Cooldown' },
   'accounts.status.switching': { 'zh-CN': '已开启 · 切号中', 'zh-TW': '已開啟 · 切號中', en: 'Enabled · Switching' },
   'accounts.status.restarting': { 'zh-CN': '已开启 · 重启生效中', 'zh-TW': '已開啟 · 重啟生效中', en: 'Enabled · Restarting' },
+  'accounts.switchVerifying': { 'zh-CN': '正在等待重启并核验账号…', 'zh-TW': '正在等待重啟並驗證帳號…', en: 'Waiting for restart and account verification…' },
+  'accounts.switchManualRestart': { 'zh-CN': '请完全退出并重新打开 Antigravity，插件会核验切换结果。', 'zh-TW': '請完全結束並重新開啟 Antigravity，外掛將驗證切換結果。', en: 'Quit and reopen Antigravity to verify the account switch.' },
   'accounts.status.no_candidates': { 'zh-CN': '已开启 · 受阻 · 缺少候选账号', 'zh-TW': '已開啟 · 受阻 · 缺少候選帳號', en: 'Enabled · Blocked · No candidates' },
   'accounts.status.all_candidates_exhausted': { 'zh-CN': '已开启 · 受阻 · 备选账号均不足', 'zh-TW': '已開啟 · 受阻 · 備選帳號皆不足', en: 'Enabled · Blocked · Exhausted' },
   'accounts.status.blocked_untrusted_quota': { 'zh-CN': '已开启 · 受阻 · 数据不可信已跳过', 'zh-TW': '已開啟 · 受阻 · 資料不可信已跳過', en: 'Enabled · Blocked · Untrusted' },
@@ -69933,7 +69935,9 @@ function initCrossSessionInsightsControls() {
     } else if (hasDraft) {
       sKey = 'unsaved';
     }
-    const label = AUTO_SWITCH_STATUS_KEYS.has(sKey) ? t(`accounts.status.${sKey}`) : sKey;
+    const label = sKey === 'restarting' && !ov.autoSwitch?.enabled
+      ? t('accounts.switchVerifying')
+      : (AUTO_SWITCH_STATUS_KEYS.has(sKey) ? t(`accounts.status.${sKey}`) : sKey);
     const isWarn = sKey === 'error' || sKey === 'save_failed' || sKey === 'unsaved' || sKey === 'no_candidates'
       || sKey === 'all_candidates_exhausted' || sKey === 'blocked_missing_pool'
       || sKey === 'blocked_missing_account' || sKey === 'blocked_untrusted_quota'
@@ -70042,7 +70046,10 @@ function initCrossSessionInsightsControls() {
     let displayFeedback = accountsUiState.feedback || '';
     let displayTone = accountsUiState.feedbackTone;
     if (!displayFeedback && hasRecentPersistedResult) {
-      if (lr.ok === false) {
+      if (lr.restartPending) {
+        displayFeedback = t(lr.manualRestartRequired ? 'accounts.switchManualRestart' : 'accounts.switchVerifying');
+        displayTone = 'info';
+      } else if (lr.ok === false) {
         displayFeedback = formatPersistedError(rawLastErr || t('accounts.actionFail'));
         displayTone = 'error';
       } else if (lr.ok === true && (lr.message || lr.toEmail)) {
@@ -70260,10 +70267,8 @@ function initCrossSessionInsightsControls() {
       resolvedNote = t('prefs.saveError', { reason: accountsUiState.autoSwitchDraft.saveErrorDetail || t('accounts.actionFail') });
     } else if (rawLastErr) {
       resolvedNote = formatPersistedError(rawLastErr);
-    } else if (lr?.ok === false && lr?.restartPending) {
-      resolvedNote = lr.message
-        ? (typeof translateBackendText === 'function' ? translateBackendText(lr.message) : lr.message)
-        : t('accounts.status.restarting');
+    } else if (lr?.restartPending) {
+      resolvedNote = t(lr.manualRestartRequired ? 'accounts.switchManualRestart' : 'accounts.switchVerifying');
     } else if (lr?.ok === false) {
       resolvedNote = formatPersistedError(t('accounts.actionFail'));
     } else if (blockedReasonText) {
@@ -70495,6 +70500,10 @@ function initCrossSessionInsightsControls() {
         }
         const data = res?.result;
         if (data?.ok) {
+          if (accountsUiState.overview?.autoSwitchStatus?.lastResult?.restartPending
+            && !data.autoSwitchStatus?.lastResult?.restartPending) {
+            accountsUiState.feedback = '';
+          }
           accountsUiState.loadError = null;
           accountsUiState.overview = data;
           if (!autoSwitchDraftDirty) {
@@ -70976,6 +70985,8 @@ function initCrossSessionInsightsControls() {
   let hasTriggeredInitialQuotaSync = false;
   let autoSwitchWaitingIdle = false;
   let autoSwitchDebounceTimer = null;
+  let nextRestartStatusCheckAt = 0;
+  let restartStatusCheckInFlight = false;
   function tick() {
     if (state.disposed || (globalThis.__AGContextMeterActiveHost && globalThis.__AGContextMeterActiveHost !== host)) {
       earlyForceDispose();
@@ -71006,6 +71017,12 @@ function initCrossSessionInsightsControls() {
     }
     if (enforceMarketplaceAvoidance()) {
       if (isAnyPanelOpen()) showPanel('none');
+    }
+    if (accountsUiState.overview?.autoSwitchStatus?.lastResult?.restartPending
+      && !restartStatusCheckInFlight && !accountsUiState.busy && Date.now() >= nextRestartStatusCheckAt) {
+      restartStatusCheckInFlight = true;
+      nextRestartStatusCheckAt = Date.now() + 5000;
+      void refreshAccountsOverview({ silent: true }).finally(() => { restartStatusCheckInFlight = false; });
     }
     if (prismActive) return;
     const prevLayout = state.layout;
@@ -71337,7 +71354,7 @@ if (typeof dismissNextPromptSuggestion === 'function') dismissNextPromptSuggesti
   }
 
   globalThis.__AGContextMeter = {
-    buildId: 'e12062b4faf1e148',
+    buildId: '404321959aa0c7f6',
     version: METER_RENDERER_VERSION,
     ensureAlive: () => {
       if (state.disposed) return false;
