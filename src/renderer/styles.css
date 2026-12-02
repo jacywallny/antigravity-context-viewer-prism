@@ -16372,20 +16372,133 @@
         align-items: flex-start;
       }
     }
-#badge-prism-accounts {
+#badge-prism-accounts,
+#prism-account-heading {
   display: none;
 }
 
-:host([data-prism-accounts]) #badge-prism-accounts {
+:host([data-prism-accounts]) {
+  --prism-account-accent: var(--ag-cs-accent, var(--primary, #669df6));
+  --prism-account-border: var(--ag-cs-border-2, var(--border, #c4c4ce38));
+  --prism-account-surface: var(--ag-cs-popover-bg, var(--card, #17181e));
+  --prism-account-shadow: var(--ag-cs-surface-sh, 0 16px 36px -10px #0007);
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts,
+:host([data-prism-accounts]) #prism-account-heading {
   display: inline-flex !important;
+  align-items: center;
+  gap: 7px;
+  color: var(--foreground, var(--ag-text-primary));
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-weight: 600;
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts {
   width: auto;
-  padding-inline: 9px;
+  min-height: 25px;
+  padding-inline: 10px;
   white-space: nowrap;
-  -webkit-app-region: no-drag;
+  border: 1px solid var(--prism-account-border);
+  border-radius: var(--ag-cs-r-pill, 999px);
+  background: var(--ag-cs-pill-bg, var(--prism-account-surface));
+  box-shadow: inset 0 1px 0 var(--ag-cs-specular, transparent);
+  transition: background-color .16s var(--ag-ease-out, ease), border-color .16s var(--ag-ease-out, ease);
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts::before {
+  display: none;
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts:hover,
+:host([data-prism-accounts]) #badge-prism-accounts[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--prism-account-accent) 42%, var(--prism-account-border));
+  background: color-mix(in srgb, var(--prism-account-accent) 11%, var(--prism-account-surface));
+}
+
+.prism-account-icon {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, var(--prism-account-accent), var(--ag-prism-iris, #9b72cb));
+  box-shadow: inset 0 1px 0 #ffffff52, 0 0 8px color-mix(in srgb, var(--prism-account-accent) 40%, transparent);
+}
+
+:host([data-prism-accounts]) #panel {
+  --ag-text-primary: var(--foreground);
+  --ag-text-secondary: var(--secondary-foreground);
+  --ag-text-muted: var(--muted-foreground);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  color: var(--foreground);
+  background: var(--ag-cs-menu-sheen, none), var(--prism-account-surface);
+  border: 1px solid var(--prism-account-border);
+  border-radius: var(--ag-cs-r-lg, 10px);
+  box-shadow: var(--prism-account-shadow);
+  backdrop-filter: blur(18px);
+}
+
+:host([data-prism-accounts]) #panel .panel-header-bar {
+  border-bottom: 1px solid var(--prism-account-border);
+  padding: 9px 11px;
+}
+
+:host([data-prism-accounts]) #pane-ctx-accounts {
+  padding: 10px;
+}
+
+:host([data-prism-accounts]) #ctx-accounts-switch-section,
+:host([data-prism-accounts]) #ctx-autoswitch-summary-card,
+:host([data-prism-accounts]) #ctx-accounts-list .quota-acct-card {
+  background: color-mix(in srgb, var(--card, var(--prism-account-surface)) 78%, transparent);
+  border: 1px solid var(--prism-account-border);
+  border-radius: var(--ag-cs-r-lg, 10px);
+  box-shadow: inset 0 1px 0 var(--ag-cs-specular, transparent);
+}
+
+:host([data-prism-accounts]) #ctx-accounts-list .quota-acct-card.is-active {
+  border-color: color-mix(in srgb, var(--prism-account-accent) 48%, var(--prism-account-border));
+}
+
+:host([data-prism-accounts]) #ctx-accounts-list .quota-acct-card {
+  padding: 9px 10px;
+  gap: 6px;
+}
+
+:host([data-prism-accounts]) #pane-ctx-accounts .switch-pill-btn {
+  min-height: 24px;
+  padding: 3px 8px;
+  color: var(--secondary-foreground);
+  background: var(--ag-cs-pill-bg, var(--prism-account-surface));
+  border: 1px solid var(--prism-account-border);
+  border-radius: var(--ag-cs-r-pill, 999px);
+}
+
+:host([data-prism-accounts]) #pane-ctx-accounts .switch-pill-btn:is(:hover:not(:disabled), .active) {
+  color: var(--foreground);
+  border-color: color-mix(in srgb, var(--prism-account-accent) 46%, var(--prism-account-border));
+  background: color-mix(in srgb, var(--prism-account-accent) 12%, var(--prism-account-surface));
+}
+
+:host([data-prism-accounts]) :is(#badge-prism-accounts, #panel button):focus-visible {
+  outline: 2px solid var(--prism-account-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host([data-prism-accounts]) #badge-prism-accounts {
+    transition: none;
+  }
 }
 
 :host([data-prism-accounts]) :is(#badge-quota, #badge, #badge-speed, #badge-tokens, #badge-cli,
-  #badge-overflow, #badge-dock-wake, #tab-ctx-session, #tab-ctx-models, #tab-ctx-speed,
-  #btn-open-right-panel, #btn-quick-settings, #panel-tokens, #panel-quota, #ctx-shared-pools-section) {
+  #badge-overflow, #badge-dock-wake, #ctx-tabs-bar, #panel .panel-title-text,
+  #ctx-accounts-switch-section > .quota-subsec-header > .quota-subsec-title,
+  #btn-open-right-panel, #btn-quick-settings, #theme-toggle, #panel-tokens, #panel-quota, #ctx-shared-pools-section) {
   display: none !important;
+}
+
+:host([data-prism-accounts]) #ctx-accounts-switch-section > .quota-subsec-header {
+  justify-content: flex-end;
 }

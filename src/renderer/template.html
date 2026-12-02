@@ -1,5 +1,7 @@
-<button id="badge-prism-accounts" class="ag-unit" type="button" aria-controls="panel" aria-expanded="false"
-  data-i18n="accounts.prismEntry">账号切换</button>
+<button id="badge-prism-accounts" class="ag-unit" type="button" aria-controls="panel" aria-expanded="false">
+  <span class="prism-account-icon" aria-hidden="true"></span>
+  <span data-i18n="accounts.prismEntry">账号切换</span>
+</button>
 
 <!-- 顶部基本单元 0: 模型额度圆环入口（工具组最左侧） -->
 <button id="badge-quota" class="ag-unit ag-unit-quota" type="button" aria-label="模型剩余额度与重置状态"
@@ -303,6 +305,10 @@
       <span class="panel-title-text" style="font-size:13px;font-weight:600;color:var(--ag-text-primary)"
         data-i18n="panel.ctx.title" title="Antigravity Context Meter" data-i18n-title="panel.ctx.fullName"
         aria-label="Antigravity Context Meter" data-i18n-aria="panel.ctx.fullName">💬 当前会话上下文</span>
+      <span id="prism-account-heading" class="prism-account-heading">
+        <span class="prism-account-icon" aria-hidden="true"></span>
+        <span data-i18n="accounts.prismHeading">账号管理</span>
+      </span>
       <span id="v" class="version-pill-btn" role="button" tabindex="0" title="点击跳转到版本更新与关于设置"
         data-i18n-title="header.versionBtn.title">0.9.0</span>
     </div>

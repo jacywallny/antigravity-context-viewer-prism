@@ -10079,7 +10079,7 @@ function collectTokenHistory(options = {}) {
 // 在线更新模块 (GitHub Releases 探测、SHA-256 校验与零依赖热安装)
 // ============================================================================
 
-const OFFICIAL_REPO = 'elviscjn-cjn/antigravity-context-viewer';
+const OFFICIAL_REPO = require('./meter-core').PROJECT_GITHUB_REPO;
 const OFFICIAL_RELEASES_API = `https://api.github.com/repos/${OFFICIAL_REPO}/releases`;
 const OFFICIAL_RELEASES_WEB_BASE = `https://github.com/${OFFICIAL_REPO}/releases`;
 const OFFICIAL_RELEASES_ATOM = `${OFFICIAL_RELEASES_WEB_BASE}.atom`;

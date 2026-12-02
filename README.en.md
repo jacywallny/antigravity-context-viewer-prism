@@ -64,7 +64,7 @@ node cli.js enhance --tier 3 --chinese-title on --brand-title english
 node cli.js enhance-restore
 ```
 
-If your plugin copy does not recognize `update`, download a plugin package with the command from [GitHub Releases](https://github.com/elviscjn-cjn/antigravity-context-viewer/releases), extract it to a new folder, and run `node cli.js watch` there. If the macOS application signature is already damaged, reinstall the official client and check scheduled tasks before using `watch`.
+To upgrade an older installation, get the current source from [this fork](https://github.com/jacywallny/antigravity-context-viewer-prism) and run `node cli.js install` or `node cli.js watch` as described above. If the macOS application signature is already damaged, reinstall the official client and check scheduled tasks before using `watch`.
 
 > [!IMPORTANT]
 > **Antigravity v2.34.0 & macOS `ElectronAsarIntegrity` Support Scope**:

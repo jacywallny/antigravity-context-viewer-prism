@@ -1,5 +1,7 @@
 (function (root) {
   'use strict';
+  const PROJECT_GITHUB_REPO = 'jacywallny/antigravity-context-viewer-prism';
+  const PROJECT_GITHUB_URL = `https://github.com/${PROJECT_GITHUB_REPO}`;
   const number = value => value !== undefined && value !== null && Number.isFinite(Number(value)) && Number(value) >= 0 ? Number(value) : null;
   function parseDurationSec(value) {
     if (value === undefined || value === null) return null;
@@ -8647,10 +8649,10 @@
     if (!rawUrl || typeof rawUrl !== 'string') return false;
     try {
       const u = new URL(rawUrl);
-      if (u.protocol !== 'https:') return false;
+      if (u.protocol !== 'https:' || u.username || u.password) return false;
       if (u.hostname === 'github.com') {
         const pathname = u.pathname.replace(/\/+$/, '');
-        const repoPrefix = '/elviscjn-cjn/antigravity-context-viewer';
+        const repoPrefix = `/${PROJECT_GITHUB_REPO}`;
         return pathname === repoPrefix || pathname.startsWith(repoPrefix + '/');
       }
       if (u.hostname === 'linux.do') {
@@ -12293,6 +12295,8 @@
     compareVersions,
     filterReleases,
     findReleaseAsset,
+    PROJECT_GITHUB_REPO,
+    PROJECT_GITHUB_URL,
     isValidExternalUrl,
     normalizeStrictVersion,
     computeStrictUpdateState

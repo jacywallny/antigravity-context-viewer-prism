@@ -16842,27 +16842,142 @@
         align-items: flex-start;
       }
     }
-#badge-prism-accounts {
+#badge-prism-accounts,
+#prism-account-heading {
   display: none;
 }
 
-:host([data-prism-accounts]) #badge-prism-accounts {
+:host([data-prism-accounts]) {
+  --prism-account-accent: var(--ag-cs-accent, var(--primary, #669df6));
+  --prism-account-border: var(--ag-cs-border-2, var(--border, #c4c4ce38));
+  --prism-account-surface: var(--ag-cs-popover-bg, var(--card, #17181e));
+  --prism-account-shadow: var(--ag-cs-surface-sh, 0 16px 36px -10px #0007);
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts,
+:host([data-prism-accounts]) #prism-account-heading {
   display: inline-flex !important;
+  align-items: center;
+  gap: 7px;
+  color: var(--foreground, var(--ag-text-primary));
+  font-family: var(--font-sans, system-ui, sans-serif);
+  font-weight: 600;
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts {
   width: auto;
-  padding-inline: 9px;
+  min-height: 25px;
+  padding-inline: 10px;
   white-space: nowrap;
-  -webkit-app-region: no-drag;
+  border: 1px solid var(--prism-account-border);
+  border-radius: var(--ag-cs-r-pill, 999px);
+  background: var(--ag-cs-pill-bg, var(--prism-account-surface));
+  box-shadow: inset 0 1px 0 var(--ag-cs-specular, transparent);
+  transition: background-color .16s var(--ag-ease-out, ease), border-color .16s var(--ag-ease-out, ease);
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts::before {
+  display: none;
+}
+
+:host([data-prism-accounts]) #badge-prism-accounts:hover,
+:host([data-prism-accounts]) #badge-prism-accounts[aria-expanded="true"] {
+  border-color: color-mix(in srgb, var(--prism-account-accent) 42%, var(--prism-account-border));
+  background: color-mix(in srgb, var(--prism-account-accent) 11%, var(--prism-account-surface));
+}
+
+.prism-account-icon {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  transform: rotate(45deg);
+  background: linear-gradient(135deg, var(--prism-account-accent), var(--ag-prism-iris, #9b72cb));
+  box-shadow: inset 0 1px 0 #ffffff52, 0 0 8px color-mix(in srgb, var(--prism-account-accent) 40%, transparent);
+}
+
+:host([data-prism-accounts]) #panel {
+  --ag-text-primary: var(--foreground);
+  --ag-text-secondary: var(--secondary-foreground);
+  --ag-text-muted: var(--muted-foreground);
+  font-family: var(--font-sans, system-ui, sans-serif);
+  color: var(--foreground);
+  background: var(--ag-cs-menu-sheen, none), var(--prism-account-surface);
+  border: 1px solid var(--prism-account-border);
+  border-radius: var(--ag-cs-r-lg, 10px);
+  box-shadow: var(--prism-account-shadow);
+  backdrop-filter: blur(18px);
+}
+
+:host([data-prism-accounts]) #panel .panel-header-bar {
+  border-bottom: 1px solid var(--prism-account-border);
+  padding: 9px 11px;
+}
+
+:host([data-prism-accounts]) #pane-ctx-accounts {
+  padding: 10px;
+}
+
+:host([data-prism-accounts]) #ctx-accounts-switch-section,
+:host([data-prism-accounts]) #ctx-autoswitch-summary-card,
+:host([data-prism-accounts]) #ctx-accounts-list .quota-acct-card {
+  background: color-mix(in srgb, var(--card, var(--prism-account-surface)) 78%, transparent);
+  border: 1px solid var(--prism-account-border);
+  border-radius: var(--ag-cs-r-lg, 10px);
+  box-shadow: inset 0 1px 0 var(--ag-cs-specular, transparent);
+}
+
+:host([data-prism-accounts]) #ctx-accounts-list .quota-acct-card.is-active {
+  border-color: color-mix(in srgb, var(--prism-account-accent) 48%, var(--prism-account-border));
+}
+
+:host([data-prism-accounts]) #ctx-accounts-list .quota-acct-card {
+  padding: 9px 10px;
+  gap: 6px;
+}
+
+:host([data-prism-accounts]) #pane-ctx-accounts .switch-pill-btn {
+  min-height: 24px;
+  padding: 3px 8px;
+  color: var(--secondary-foreground);
+  background: var(--ag-cs-pill-bg, var(--prism-account-surface));
+  border: 1px solid var(--prism-account-border);
+  border-radius: var(--ag-cs-r-pill, 999px);
+}
+
+:host([data-prism-accounts]) #pane-ctx-accounts .switch-pill-btn:is(:hover:not(:disabled), .active) {
+  color: var(--foreground);
+  border-color: color-mix(in srgb, var(--prism-account-accent) 46%, var(--prism-account-border));
+  background: color-mix(in srgb, var(--prism-account-accent) 12%, var(--prism-account-surface));
+}
+
+:host([data-prism-accounts]) :is(#badge-prism-accounts, #panel button):focus-visible {
+  outline: 2px solid var(--prism-account-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :host([data-prism-accounts]) #badge-prism-accounts {
+    transition: none;
+  }
 }
 
 :host([data-prism-accounts]) :is(#badge-quota, #badge, #badge-speed, #badge-tokens, #badge-cli,
-  #badge-overflow, #badge-dock-wake, #tab-ctx-session, #tab-ctx-models, #tab-ctx-speed,
-  #btn-open-right-panel, #btn-quick-settings, #panel-tokens, #panel-quota, #ctx-shared-pools-section) {
+  #badge-overflow, #badge-dock-wake, #ctx-tabs-bar, #panel .panel-title-text,
+  #ctx-accounts-switch-section > .quota-subsec-header > .quota-subsec-title,
+  #btn-open-right-panel, #btn-quick-settings, #theme-toggle, #panel-tokens, #panel-quota, #ctx-shared-pools-section) {
   display: none !important;
+}
+
+:host([data-prism-accounts]) #ctx-accounts-switch-section > .quota-subsec-header {
+  justify-content: flex-end;
 }
   </style>
 
-  <button id="badge-prism-accounts" class="ag-unit" type="button" aria-controls="panel" aria-expanded="false"
-  data-i18n="accounts.prismEntry">账号切换</button>
+  <button id="badge-prism-accounts" class="ag-unit" type="button" aria-controls="panel" aria-expanded="false">
+  <span class="prism-account-icon" aria-hidden="true"></span>
+  <span data-i18n="accounts.prismEntry">账号切换</span>
+</button>
 
 <!-- 顶部基本单元 0: 模型额度圆环入口（工具组最左侧） -->
 <button id="badge-quota" class="ag-unit ag-unit-quota" type="button" aria-label="模型剩余额度与重置状态"
@@ -17166,6 +17281,10 @@
       <span class="panel-title-text" style="font-size:13px;font-weight:600;color:var(--ag-text-primary)"
         data-i18n="panel.ctx.title" title="Antigravity Context Meter" data-i18n-title="panel.ctx.fullName"
         aria-label="Antigravity Context Meter" data-i18n-aria="panel.ctx.fullName">💬 当前会话上下文</span>
+      <span id="prism-account-heading" class="prism-account-heading">
+        <span class="prism-account-icon" aria-hidden="true"></span>
+        <span data-i18n="accounts.prismHeading">账号管理</span>
+      </span>
       <span id="v" class="version-pill-btn" role="button" tabindex="0" title="点击跳转到版本更新与关于设置"
         data-i18n-title="header.versionBtn.title">0.9.3</span>
     </div>
@@ -23444,6 +23563,7 @@ const PANEL_I18N = {
   'accounts.oauthAdd': { 'zh-CN': '+ 登录添加', 'zh-TW': '+ 登入新增', en: '+ Google Sign-In' },
   'accounts.switchBtn': { 'zh-CN': '切号', 'zh-TW': '切號', en: 'Switch' },
   'accounts.prismEntry': { 'zh-CN': '账号切换', 'zh-TW': '帳號切換', en: 'Switch account' },
+  'accounts.prismHeading': { 'zh-CN': '账号管理', 'zh-TW': '帳號管理', en: 'Accounts' },
   'accounts.activeTag': { 'zh-CN': '当前', 'zh-TW': '目前', en: 'Active' },
   'accounts.empty': { 'zh-CN': '暂无已登记账号，可点击“导入当前”或“登录添加”。', 'zh-TW': '暫無已登記帳號，可點擊「匯入目前帳號」或「登入新增」。', en: 'No accounts saved yet. Click Import Current or Google Sign-In.' },
   'accounts.autoSwitchEnable': { 'zh-CN': '启用阈值自动切号，默认关闭', 'zh-TW': '啟用閾值自動切號，預設關閉', en: 'Enable threshold auto-switch, off by default' },
@@ -49340,7 +49460,9 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
   }
 
   function openGithubRepo(pathSuffix = '') {
-    const url = 'https://github.com/elviscjn-cjn/antigravity-context-viewer' + pathSuffix;
+    const baseUrl = globalThis.__AGContextMeterCore?.PROJECT_GITHUB_URL;
+    if (!baseUrl) return;
+    const url = baseUrl + pathSuffix;
     if (typeof window !== 'undefined' && typeof window.contextMeterAPI?.openExternal === 'function') {
       window.contextMeterAPI.openExternal(url);
     } else {
@@ -70867,6 +70989,9 @@ function initCrossSessionInsightsControls() {
     if (prismActive !== (host.getAttribute('data-prism-accounts') !== null)) {
       if (prismActive) host.setAttribute('data-prism-accounts', '');
       else host.removeAttribute('data-prism-accounts');
+      const panelLabel = prismActive ? 'accounts.prismHeading' : 'panel.ctx.aria';
+      el('panel')?.setAttribute('data-i18n-aria', panelLabel);
+      el('panel')?.setAttribute('aria-label', t(panelLabel));
       ensureComposerStatusBarMounted();
       renderTurnFooterStats();
       showPanel('none');
@@ -71212,7 +71337,7 @@ if (typeof dismissNextPromptSuggestion === 'function') dismissNextPromptSuggesti
   }
 
   globalThis.__AGContextMeter = {
-    buildId: '8036aad19fa8223a',
+    buildId: 'e12062b4faf1e148',
     version: METER_RENDERER_VERSION,
     ensureAlive: () => {
       if (state.disposed) return false;

@@ -10,6 +10,8 @@
 
 Obsidian Prism 由 RMvdesi 开发，按 GPL-3.0 发布，独立安装。此分支复用 Context Viewer 的账号功能和 Prism 的界面标记。
 
+本分支由 [@jacywallny](https://github.com/jacywallny) 维护。[问题反馈](https://github.com/jacywallny/antigravity-context-viewer-prism/issues) · [版本发布](https://github.com/jacywallny/antigravity-context-viewer-prism/releases) · [Context Viewer 上游](https://github.com/elviscjn-cjn/antigravity-context-viewer)
+
 ## 功能
 
 - **上下文监控.** 查看当前会话已用 Token 和剩余空间. 按模型分别保存上下文长度. 支持预设和自定义设置及恢复默认. 展示已保存设置与实际请求预算的区别.
@@ -111,7 +113,7 @@ node cli.js enhance --tier 3 --chinese-title on --brand-title english
 node cli.js enhance-restore
 ```
 
-如果旧版插件目录里的 `cli.js` 不认识 `update`，请从 [GitHub Releases](https://github.com/elviscjn-cjn/antigravity-context-viewer/releases) 下载包含该命令的插件包，解压到新目录后在该目录运行 `node cli.js watch`。插件更新与 Antigravity 客户端更新独立。macOS 签名已经损坏时，先换回官方客户端并确认定时任务可运行，再使用 `watch`。
+从已安装的旧版本升级时，请获取本仓库当前代码，在仓库目录按上方步骤运行 `node cli.js install` 或 `node cli.js watch`。插件更新与 Antigravity 客户端更新独立。macOS 签名已经损坏时，先换回官方客户端并确认定时任务可运行，再使用 `watch`。
 
 ---
 

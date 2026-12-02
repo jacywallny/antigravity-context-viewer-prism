@@ -20108,7 +20108,9 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
   }
 
   function openGithubRepo(pathSuffix = '') {
-    const url = 'https://github.com/elviscjn-cjn/antigravity-context-viewer' + pathSuffix;
+    const baseUrl = globalThis.__AGContextMeterCore?.PROJECT_GITHUB_URL;
+    if (!baseUrl) return;
+    const url = baseUrl + pathSuffix;
     if (typeof window !== 'undefined' && typeof window.contextMeterAPI?.openExternal === 'function') {
       window.contextMeterAPI.openExternal(url);
     } else {
@@ -30966,6 +30968,9 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
     if (prismActive !== (host.getAttribute('data-prism-accounts') !== null)) {
       if (prismActive) host.setAttribute('data-prism-accounts', '');
       else host.removeAttribute('data-prism-accounts');
+      const panelLabel = prismActive ? 'accounts.prismHeading' : 'panel.ctx.aria';
+      el('panel')?.setAttribute('data-i18n-aria', panelLabel);
+      el('panel')?.setAttribute('aria-label', t(panelLabel));
       ensureComposerStatusBarMounted();
       renderTurnFooterStats();
       showPanel('none');
