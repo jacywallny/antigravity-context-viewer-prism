@@ -1,4 +1,15 @@
-# v0.9.4 · Prism 账号管理
+# v0.9.5 · Prism 账号切换与额度显示
+
+- 修复 Windows 上切号重启后仍停留在原账号的问题。Prism 在旧进程退出后写入目标登录凭据，使用 Windows 自带的 PowerShell 读写凭据，并在重启后核对 Antigravity 实际登录的账号。
+- 账号卡片按模型池显示彩色剩余额度条。`5h` 和 `7d` 按顺序排列，并显示百分比和可用的重置时间。未提供周期的窗口显示「当前限额」，未知额度用文字提示。
+
+在 Windows 的 Antigravity 2.37.0 上，通过宿主账号核验了两轮往返切号，并检查了账号面板的额度条。已安装 Obsidian Prism 的用户可解压对应平台的发布包，在解压目录运行 `node cli.js check` 和 `node cli.js install --disk-only`，再通过 Prism 配置的快捷方式重开 Antigravity。
+
+This release fixes Windows account switching across restarts and confirms the active account with Antigravity before reporting success. Account cards now show color-coded remaining quota, with 5h before 7d and reset times where available. A window without a known period is labeled “Current limit.”
+
+---
+
+## v0.9.4 · Prism 账号管理
 
 这是 Prism 集成 fork 的首个版本。已在 Windows 上用 Antigravity 2.37.0 和 Obsidian Prism 1.0.9-beta.2 验证。
 
