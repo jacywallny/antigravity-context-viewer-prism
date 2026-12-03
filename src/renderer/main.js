@@ -30138,52 +30138,94 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
             shared_gemini_carbon: 'Carbon'
           };
 
-          const poolSummaries = [];
+          const poolList = document.createElement('div');
+          poolList.className = 'quota-acct-pools';
+          const quotaCore = typeof __AGContextMeterCore !== 'undefined' ? __AGContextMeterCore : null;
+          const readWindowPeriod = ({ windowShort, windowKey }) => {
+            if (windowKey === '5h' || windowShort === '5h') return '5h';
+            if (windowKey === 'weekly' || windowKey === '7d' || windowShort === '7d') return '7d';
+            return windowShort || '';
+          };
+          const windowOrder = { '5h': 0, '7d': 1 };
+          const readRemainingPercent = (quota) => {
+            const fraction = quota.remainingFraction;
+            if (fraction !== null && fraction !== undefined && fraction !== '' && Number.isFinite(Number(fraction))) {
+              return Math.max(0, Math.min(100, Number(fraction) * 100));
+            }
+            const legacyPercent = /^(\d+(?:\.\d+)?)\s*%$/.exec(String(quota.percentText || '').trim());
+            return legacyPercent && Number(legacyPercent[1]) <= 100 ? Number(legacyPercent[1]) : null;
+          };
           for (const p of (acc.quotaSnapshot?.pools || [])) {
             if (!p || typeof p !== 'object') continue;
             const pName = CORE_POOL_NAMES[p.poolKey];
             if (!pName) continue;
 
-            if (p.poolKey === 'shared_gemini_carbon') {
-              if (p.noPermission) continue;
-              const hasQuotaData = (Array.isArray(p.buckets) && p.buckets.some(b => b && b.remainingFraction !== null && b.remainingFraction !== undefined && Number.isFinite(Number(b.remainingFraction))))
-                || (p.remainingFraction !== null && p.remainingFraction !== undefined && Number.isFinite(Number(p.remainingFraction)));
-              if (!hasQuotaData) continue;
-            }
+            const buckets = Array.isArray(p.buckets) ? p.buckets.filter(Boolean) : [];
+            if (p.poolKey === 'shared_gemini_carbon' && (p.noPermission ||
+              ![p, ...buckets].some(q => readRemainingPercent(q) !== null))) continue;
 
+            const group = document.createElement('div');
+            group.className = 'quota-acct-pool';
+            const name = document.createElement('div');
+            name.className = 'quota-acct-pool-name';
+            name.textContent = pName;
+            group.appendChild(name);
+            poolList.appendChild(group);
             if (p.noPermission) {
-              poolSummaries.push(`${pName}: ${t('accounts.poolNoAccess')}`);
+              const status = document.createElement('div');
+              status.className = 'quota-acct-meta';
+              status.textContent = t('accounts.poolNoAccess');
+              group.appendChild(status);
               continue;
             }
 
-            const buckets = Array.isArray(p.buckets) ? p.buckets.filter(Boolean) : [];
-            const b5h = buckets.find(b => b.windowKey === '5h' || b.windowShort === '5h') || null;
-            const b7d = buckets.find(b => b.windowKey === 'weekly' || b.windowShort === '7d') || null;
-
-            const formatBucketPct = (b) => {
-              if (!b) return '';
-              if (b.percentText && b.percentText !== '未知') return b.percentText;
-              if (b.remainingFraction !== null && b.remainingFraction !== undefined && Number.isFinite(Number(b.remainingFraction))) {
-                return `${Math.round(b.remainingFraction * 100)}%`;
+            const windows = document.createElement('div');
+            windows.className = 'quota-acct-windows';
+            group.appendChild(windows);
+            const orderedWindows = (buckets.length ? buckets : [p])
+              .map(quota => ({ quota, period: readWindowPeriod(quota) }))
+              .sort((a, b) => (windowOrder[a.period] ?? 2) - (windowOrder[b.period] ?? 2));
+            for (const { quota, period: windowPeriod } of orderedWindows) {
+              const percent = readRemainingPercent(quota);
+              const windowLabel = windowPeriod || t('accounts.currentQuota');
+              const cell = document.createElement('div');
+              cell.className = 'quota-acct-window';
+              const row = document.createElement('div');
+              row.className = 'quota-acct-window-row';
+              const period = document.createElement('span');
+              period.textContent = windowLabel;
+              const value = document.createElement('span');
+              value.className = 'quota-acct-window-value';
+              value.textContent = percent === null ? t('accounts.poolUnknown')
+                : `${percent > 0 && percent < 1 ? Math.max(0.1, percent).toFixed(1) : Math.round(percent)}%`;
+              row.appendChild(period);
+              row.appendChild(value);
+              cell.appendChild(row);
+              if (percent !== null) {
+                const track = document.createElement('div');
+                track.className = 'quota-acct-progress';
+                track.setAttribute('data-level', percent >= 70 ? 'high' : percent >= 30 ? 'medium' : 'low');
+                track.setAttribute('role', 'progressbar');
+                track.setAttribute('aria-label', t('accounts.remainingQuota', { model: [pName, windowPeriod].filter(Boolean).join(' ') }));
+                track.setAttribute('aria-valuenow', String(percent));
+                const fill = document.createElement('div');
+                fill.className = 'quota-acct-progress-fill';
+                fill.style.width = `${percent}%`;
+                track.appendChild(fill);
+                cell.appendChild(track);
               }
-              return '—';
-            };
-
-            if (b5h && b7d) {
-              poolSummaries.push(`${pName}: 5h ${formatBucketPct(b5h)} / 7d ${formatBucketPct(b7d)}`);
-            } else if (b5h) {
-              const tag = b5h.windowShort || '5h';
-              poolSummaries.push(`${pName}: ${tag} ${formatBucketPct(b5h)}`);
-            } else if (b7d) {
-              const tag = b7d.windowShort || '7d';
-              poolSummaries.push(`${pName}: ${tag} ${formatBucketPct(b7d)}`);
-            } else if (buckets.length === 1 && buckets[0]?.windowShort) {
-              poolSummaries.push(`${pName}: ${buckets[0].windowShort} ${formatBucketPct(buckets[0])}`);
-            } else {
-              const pVal = p.percentText && p.percentText !== '未知' ? p.percentText : t('accounts.poolUnknown');
-              poolSummaries.push(`${pName}: ${pVal}`);
+              const reset = quota.resetTimeText || quotaCore?.formatQuotaResetMeta?.(quota.resetTimeIso)?.resetTimeText;
+              if (reset) {
+                const resetLabel = document.createElement('div');
+                resetLabel.className = 'quota-acct-meta';
+                resetLabel.textContent = t('quota.modelChip.resetPart', { reset });
+                cell.appendChild(resetLabel);
+              }
+              windows.appendChild(cell);
             }
           }
+          const hasPools = poolList.children.length > 0;
+          if (hasPools) card.appendChild(poolList);
           const metaRow = document.createElement('div');
           metaRow.className = 'quota-acct-meta';
           const updRaw = acc.lastQuotaUpdatedAtMs ? new Date(acc.lastQuotaUpdatedAtMs).toLocaleTimeString() : '—';
@@ -30192,7 +30234,7 @@ speedPkSelection = speedPkSelection.filter(v => v !== id);
             : updRaw;
           const authNote = acc.authInvalid ? ` · ${t('accounts.reauthRequired')}` : '';
           const emptyPoolText = acc.lastQuotaError ? t('accounts.poolPending') : t('accounts.poolUnknown');
-          metaRow.textContent = `${poolSummaries.length ? poolSummaries.join(' | ') : emptyPoolText} · ${upd}${authNote}`;
+          metaRow.textContent = `${hasPools ? '' : `${emptyPoolText} · `}${upd}${authNote}`;
           card.appendChild(metaRow);
           if (acc.lastQuotaError) {
             const errRow = document.createElement('div');

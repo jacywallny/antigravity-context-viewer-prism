@@ -10693,6 +10693,71 @@
       overflow-wrap: anywhere
     }
 
+    .quota-acct-pools {
+      display: grid;
+      gap: 6px;
+      margin-block: 2px;
+    }
+
+    .quota-acct-pool {
+      display: grid;
+      gap: 3px;
+      padding-top: 5px;
+      border-top: 1px solid var(--ag-border-subcard);
+      min-width: 0;
+    }
+
+    .quota-acct-pool-name {
+      color: var(--ag-text-primary);
+      font-weight: 600;
+    }
+
+    .quota-acct-windows {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr));
+      gap: 5px 12px;
+    }
+
+    .quota-acct-window {
+      display: grid;
+      align-content: start;
+      gap: 3px;
+      min-width: 0;
+    }
+
+    .quota-acct-window-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 4px;
+      color: var(--ag-text-muted);
+    }
+
+    .quota-acct-window-value {
+      margin-inline-start: auto;
+      color: var(--ag-text-primary);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .quota-acct-progress {
+      height: 6px;
+      background: var(--ag-border-subcard);
+      border-radius: 999px;
+      overflow: hidden;
+    }
+
+    .quota-acct-progress-fill {
+      height: 100%;
+      border-radius: inherit;
+      background: #e05252;
+    }
+
+    .quota-acct-progress[data-level="high"] .quota-acct-progress-fill { background: #25986a; }
+    .quota-acct-progress[data-level="medium"] .quota-acct-progress-fill { background: #d39a20; }
+    .quota-acct-progress[data-level="low"] {
+      background: color-mix(in srgb, #e05252 22%, var(--ag-border-subcard));
+    }
+
     .quota-acct-error {
       color: #f59e0b;
       font-size: 10px;

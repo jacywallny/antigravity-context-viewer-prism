@@ -6460,7 +6460,7 @@ test('v0.8.9 UI 精简 4 项实装: 标题栏/卡片瘦身、ELV-94 五态停靠
   }
 });
 
-test('多账号卡片配额展示回归: Pro/Free 账号不出现假 Carbon、Ultra 账号正常显示 Carbon 5h/7d、双窗口与单窗口格式对齐、过滤历史残留杂项池', async () => {
+test('多账号卡片额度条区分 0%、未知和各窗口，且只显示合法配额池', async () => {
   const h = harness();
   const api = h.sandbox.__AGContextMeter;
   try {
@@ -6481,8 +6481,8 @@ test('多账号卡片配额展示回归: Pro/Free 账号不出现假 Carbon、Ul
                 title: 'Gemini 4 Hydrogen',
                 percentText: '0%',
                 buckets: [
-                  { bucketId: 'b5h', windowKey: '5h', windowShort: '5h', remainingFraction: 0, percentText: '0%' },
-                  { bucketId: 'b7d', windowKey: 'weekly', windowShort: '7d', remainingFraction: 0.70, percentText: '70%' }
+                  { bucketId: 'b7d', windowKey: 'weekly', windowShort: '7d', remainingFraction: 0.70, percentText: '70%' },
+                  { bucketId: 'b5h', windowKey: '5h', windowShort: '5h', remainingFraction: 0, percentText: '0%', resetTimeText: '12-03 23:50' }
                 ]
               },
               {
@@ -6545,6 +6545,10 @@ test('多账号卡片配额展示回归: Pro/Free 账号不出现假 Carbon、Ul
                 ]
               },
               {
+                poolKey: 'shared_3p_pool',
+                buckets: [{ windowKey: 'quota', remainingFraction: null, percentText: '未知' }]
+              },
+              {
                 poolKey: 'shared_gemini_carbon',
                 title: 'Gemini 4 Carbon',
                 noPermission: true,
@@ -6594,37 +6598,36 @@ test('多账号卡片配额展示回归: Pro/Free 账号不出现假 Carbon、Ul
     const listEl = h.elements.get('quota-accounts-list');
     assert.equal(listEl.children.length, 3);
 
-    // 1) 验证 Pro 账号卡片
-    const proCard = listEl.children[0];
-    const proMeta = proCard.children.find(c => c.className === 'quota-acct-meta');
-    assert.ok(proMeta, 'Pro 卡片应有 meta 摘要行');
-    const proText = proMeta.textContent;
-    // 验证双窗口与单窗口格式
-    assert.match(proText, /Gemini \(Neon\/Hydrogen\): 5h 0% \/ 7d 70%/);
-    assert.match(proText, /Claude\/3P: 5h 100% \/ 7d 87%/);
-    assert.match(proText, /Argon: 7d 70%/);
-    // 严禁出现假 Carbon（shared_chat_23310 或 gemini-2.5-pro 绝不能变成 Carbon）
-    assert.doesNotMatch(proText, /Carbon: 100%/);
-    // Pro 用户无 Carbon 权限，Carbon 应直接隐藏，不显示 "Carbon: 无模型权限"
-    assert.doesNotMatch(proText, /Carbon/);
-    assert.doesNotMatch(proText, /chat_23310/);
-    assert.doesNotMatch(proText, /gemini-25-pro/);
-
-    // 2) 验证 Free 账号卡片
-    const freeCard = listEl.children[1];
-    const freeMeta = freeCard.children.find(c => c.className === 'quota-acct-meta');
-    assert.ok(freeMeta);
-    const freeText = freeMeta.textContent;
-    assert.match(freeText, /Gemini \(Neon\/Hydrogen\): 7d 100%/);
-    assert.doesNotMatch(freeText, /Carbon/);
-
-    // 3) 验证 Ultra 账号卡片
-    const ultraCard = listEl.children[2];
-    const ultraMeta = ultraCard.children.find(c => c.className === 'quota-acct-meta');
-    assert.ok(ultraMeta);
-    const ultraText = ultraMeta.textContent;
-    assert.match(ultraText, /Gemini \(Neon\/Hydrogen\): 5h 90% \/ 7d 95%/);
-    assert.match(ultraText, /Carbon: 5h 100% \/ 7d 100%/);
+    const describePools = card => Object.fromEntries(
+      card.children.find(c => c.className === 'quota-acct-pools').children.map(group => {
+        const [name, windows] = group.children;
+        return [name.textContent, windows.children.map(cell => {
+          const track = cell.children.find(c => c.getAttribute('role') === 'progressbar');
+          return {
+            period: cell.children[0].children[0].textContent,
+            value: cell.children[0].children[1].textContent,
+            fill: track?.children[0].style.width,
+            level: track?.getAttribute('data-level'),
+            reset: cell.children.find(c => c.className === 'quota-acct-meta')?.textContent
+          };
+        })];
+      })
+    );
+    const [pro, free, ultra] = listEl.children.map(describePools);
+    assert.deepEqual(Object.keys(pro), ['Gemini (Neon/Hydrogen)', 'Claude/3P', 'Argon']);
+    assert.deepEqual(pro['Gemini (Neon/Hydrogen)'].map(q => [q.period, q.value, q.fill, q.level]), [
+      ['5h', '0%', '0%', 'low'], ['7d', '70%', '70%', 'high']
+    ]);
+    assert.match(pro['Gemini (Neon/Hydrogen)'][0].reset, /12-03 23:50/);
+    assert.deepEqual(pro['Claude/3P'].map(q => q.fill), ['100%', '87%']);
+    assert.deepEqual(pro.Argon.map(q => q.period), ['7d']);
+    assert.deepEqual(Object.keys(free), ['Gemini (Neon/Hydrogen)', 'Claude/3P']);
+    assert.equal(free['Gemini (Neon/Hydrogen)'][0].fill, '100%');
+    assert.equal(free['Claude/3P'][0].period, '当前限额');
+    assert.equal(free['Claude/3P'][0].fill, undefined);
+    assert.notEqual(free['Claude/3P'][0].value, '0%');
+    assert.deepEqual(ultra.Carbon.map(q => [q.period, q.fill]), [['5h', '100%'], ['7d', '100%']]);
+    assert.deepEqual(describePools(h.elements.get('ctx-accounts-list').children[0]), pro);
   } finally {
     try { api.dispose(); } catch { }
   }
