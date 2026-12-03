@@ -25,6 +25,8 @@ const {
   generateChinesePreloadCode,
   cleanUtilsSource,
   cleanPreloadSource,
+  cleanMainSource,
+  injectAccountSwitchBootHook,
   injectWindowLoadHook,
   diagnoseCleanStructure,
   verifyCleanStructure
@@ -582,6 +584,25 @@ async function install(options = {}) {
       }
 
       // 模块 B: Context Meter (上下文与 Token 监控)
+      const mainEntry = path.join('dist', 'main.js');
+      const mainPath = path.join(staging, mainEntry);
+      const patchAccountSwitchBoot = process.platform === 'win32' && modulesConfig.modules.meter.enabled;
+      const patchMainSource = source => {
+        const clean = cleanMainSource(source);
+        return patchAccountSwitchBoot ? injectAccountSwitchBootHook(clean) : clean;
+      };
+      let didModifyMain = false;
+      if (fs.existsSync(mainPath)) {
+        const source = fs.readFileSync(mainPath, 'utf8');
+        const patched = patchMainSource(source);
+        if (patched !== source) {
+          if (!validateSyntax(patched, 'dist/main.js')) {
+            throw new Error('切号启动钩子未通过 dist/main.js 语法校验');
+          }
+          fs.writeFileSync(mainPath, patched, 'utf8');
+          didModifyMain = true;
+        }
+      }
       if (modulesConfig.modules.meter.enabled) {
         const meterUtils = generateMeterUtilsCode();
         finalUtils = finalUtils
@@ -726,9 +747,11 @@ async function install(options = {}) {
         fs.copyFileSync(rehydrateSrcP, path.join(rehydrateDstDir, 'rehydrate_after_compact.py'));
       }
 
+      const physicalStateDir = process.platform === 'win32' ? fs.realpathSync.native(stateDir) : stateDir;
       fs.writeFileSync(path.join(staging, 'dist', 'meter-manifest.json'), JSON.stringify({
         version: pkgVersion,
         hostVersion: version,
+        ...(physicalStateDir.toLowerCase() !== stateDir.toLowerCase() ? { accountStateDir: physicalStateDir } : {}),
         updatedAt: new Date().toISOString()
       }, null, 2), 'utf8');
 
@@ -759,6 +782,14 @@ async function install(options = {}) {
         if (!before || before.files || before.link) continue;
         if (!after) throw new Error(`Target missing file after pack: ${name}`);
         if (!!before.unpacked !== !!after.unpacked) throw new Error(`Unpack flag changed: ${name}`);
+        if (name === mainEntry && didModifyMain) {
+          const expectedMain = patchMainSource(extractAsarFile(sourceArchive, name).toString('utf8'));
+          if (!extractAsarFile(packed, name).equals(Buffer.from(expectedMain, 'utf8'))) {
+            throw new Error(`Unexpected file change beyond account switch hook: ${name}`);
+          }
+          verified++;
+          continue;
+        }
         const isAllowed =
           allowedChanges.includes(name) ||
           name.startsWith('dist' + path.sep + 'i18n' + path.sep) ||
@@ -817,7 +848,7 @@ async function install(options = {}) {
         patchedSha256: sha(fs.readFileSync(packed)),
         originalFilesVerified: verified,
         added: additions.map(f => 'dist/' + f),
-        modified: ['dist/utils.js', 'dist/preload.js'],
+        modified: ['dist/utils.js', 'dist/preload.js', ...(didModifyMain ? ['dist/main.js'] : [])],
         installedAt: new Date().toISOString(),
         enabledModules: Object.entries(modulesConfig.modules).filter(([, v]) => v.enabled).map(([k]) => k),
         backupsByVersion: prevBackupsByVersion,

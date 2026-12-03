@@ -215,6 +215,105 @@ test('Issue #95: 客户端重启后仅凭宿主确认提交已切换账号', asy
   assert.equal(relaunched.getOverviewState().autoSwitchStatus.lastResult.verifiedEffective, true);
 });
 
+test('Windows desktop switch writes once after the old process exits and waits for host verification', async (t) => {
+  const stateDir = makeTempDir();
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  let writes = 0;
+  let hostEmail = 'a@example.com';
+  let request;
+  const credentialStore = {
+    ...makeMockCredStore(),
+    applyCredential() { assert.fail('legacy credential write must not run'); },
+    applyWindowsDesktopCredential(credential) {
+      assert.equal(credential.accessToken, 'target-access');
+      writes++;
+      return { ok: true };
+    }
+  };
+  const mgr = accountsMod.createAccountsManager({
+    stateDir, credentialStore, getHostUserStatus: async () => ({ email: hostEmail }),
+    fetch: async (url, opts) => {
+      assert.match(url, /\/userinfo$/);
+      assert.equal(opts.headers.Authorization, 'Bearer target-access');
+      return new Response(JSON.stringify({ email: 'b@example.com' }));
+    }
+  });
+  await mgr.detectCurrentActiveAccount();
+  mgr.addAccountWithCredential({
+    email: 'b@example.com', accessToken: 'target-access', refreshToken: 'target-refresh'
+  });
+  const switchOptions = {
+    skipTokenRefresh: true,
+    deferCredentialWrite: true,
+    restartClient: async data => { request = data; return { supported: true }; }
+  };
+  assert.equal((await mgr.switchActiveAccount('b@example.com', switchOptions)).restartPending, true);
+  assert.equal(writes, 0);
+  assert.equal(mgr.getOverviewState().autoSwitchStatus.lastResult.startupNonce, undefined);
+  assert.equal(mgr.getOverviewState().autoSwitchStatus.lastResult.credentialProof, undefined);
+  assert.equal(mgr.commitStartupAccountSwitch('f'.repeat(32), () => false), false);
+  assert.equal(mgr.commitStartupAccountSwitch(request.startupNonce, () => true), false);
+  assert.equal(mgr.commitStartupAccountSwitch(request.startupNonce, () => false), false);
+  assert.equal(writes, 0);
+  assert.equal(mgr.getOverviewState().autoSwitchStatus.lastResult.restartPending, false);
+
+  assert.equal((await mgr.switchActiveAccount('b@example.com', switchOptions)).restartPending, true);
+  const persisted = mgr.loadStore();
+  persisted.autoSwitchStatus.lastResult.pid = process.pid + 1;
+  mgr.saveStore(persisted);
+  assert.equal(mgr.commitStartupAccountSwitch(request.startupNonce, () => false), true);
+  assert.equal(mgr.commitStartupAccountSwitch(request.startupNonce, () => false), false);
+  assert.equal(writes, 1);
+  assert.equal((await mgr.detectCurrentActiveAccount()).email, 'a@example.com');
+  hostEmail = 'b@example.com';
+  assert.equal((await mgr.detectCurrentActiveAccount()).email, hostEmail);
+  assert.equal(mgr.getOverviewState().autoSwitchStatus.lastResult.verifiedEffective, true);
+});
+
+test('Windows desktop switch refuses a stored credential whose verified owner is another account', async (t) => {
+  const stateDir = makeTempDir();
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
+  let refreshCalls = 0;
+  const mgr = accountsMod.createAccountsManager({
+    stateDir, credentialStore: makeMockCredStore(),
+    oauthClientId: 'switch-owner-test.apps.googleusercontent.com', oauthClientSecret: 'fixture',
+    fetch: async url => {
+      if (url.endsWith('/token')) {
+        refreshCalls++;
+        return new Response(JSON.stringify({ access_token: 'refreshed-access', expires_in: 3600 }));
+      }
+      assert.match(url, /\/userinfo$/);
+      return new Response(JSON.stringify({ email: 'a@example.com' }));
+    }
+  });
+  mgr.addAccountWithCredential({
+    email: 'b@example.com', accessToken: 'wrong-access', refreshToken: 'wrong-refresh'
+  });
+  const result = await mgr.switchActiveAccount('b@example.com', {
+    skipTokenRefresh: true, deferCredentialWrite: true,
+    restartClient: async () => assert.fail('must not restart for an account that does not match')
+  });
+  assert.equal(refreshCalls, 1);
+  assert.equal(result.ok, false);
+  assert.match(result.error, /授权属于其他账号/);
+  assert.equal(mgr.getOverviewState().autoSwitchStatus.lastResult.restartPending, undefined);
+  assert.equal(mgr.loadStore().accounts['b@example.com'].credential.accessToken, 'wrong-access');
+});
+
+test('the account store and switch lock are shared across a Windows junction', { skip: process.platform !== 'win32' }, (t) => {
+  const root = makeTempDir();
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const target = path.join(root, 'actual');
+  const alias = path.join(root, 'alias');
+  fs.mkdirSync(target);
+  fs.symlinkSync(target, alias, 'junction');
+  const direct = accountsMod.createAccountsManager({ stateDir: target, credentialStore: makeMockCredStore() });
+  const redirected = accountsMod.createAccountsManager({ stateDir: alias, credentialStore: makeMockCredStore() });
+  assert.deepEqual(redirected.getPaths(), direct.getPaths());
+  redirected.addAccountWithCredential({ email: 'b@example.com', accessToken: 'access', refreshToken: 'refresh' });
+  assert.equal(direct.getOverviewState().accounts[0].email, 'b@example.com');
+});
+
 test('ELV-89 真实切号验证与失败保护 + 阈值自动切号边界全矩阵（关闭/过期/防抖/生成中/并发锁/恢复/耗尽/失败）', async () => {
   const tmpDir = makeTempDir();
   const stateDir = path.join(tmpDir, 'state');

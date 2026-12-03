@@ -14,6 +14,7 @@ const {
   validateSyntax,
   cleanUtilsSource,
   cleanPreloadSource,
+  cleanMainSource,
   diagnoseCleanStructure,
   verifyCleanStructure
 } = require('./modular-installer');
@@ -321,6 +322,17 @@ async function restore(options = {}) {
           fs.writeFileSync(path.join(staging, 'dist', 'utils.js'), potentialCleanUtils, 'utf8');
           if (currentPreloadRaw && fs.existsSync(path.join(staging, 'dist', 'preload.js'))) {
             fs.writeFileSync(path.join(staging, 'dist', 'preload.js'), potentialCleanPreload, 'utf8');
+          }
+          const mainPath = path.join(staging, 'dist', 'main.js');
+          if (fs.existsSync(mainPath)) {
+            const source = fs.readFileSync(mainPath, 'utf8');
+            const cleanMain = cleanMainSource(source);
+            if (cleanMain !== source) {
+              if (!validateSyntax(cleanMain, 'dist/main.js')) {
+                throw new Error('剥离切号启动钩子后 dist/main.js 语法校验失败');
+              }
+              fs.writeFileSync(mainPath, cleanMain, 'utf8');
+            }
           }
 
           const additions = [

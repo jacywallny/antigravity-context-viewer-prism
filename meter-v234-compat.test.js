@@ -56,13 +56,14 @@ function createWindow(url, storageManager, options) {
 }
 `;
 
-async function createMockAsar(dir, version, utilsSource) {
+async function createMockAsar(dir, version, utilsSource, mainSource) {
   const rand = Math.random().toString(36).slice(2, 8);
   const src = path.join(dir, `src-${version}-${rand}`);
   fs.mkdirSync(path.join(src, 'dist'), { recursive: true });
   fs.writeFileSync(path.join(src, 'package.json'), JSON.stringify({ name: 'antigravity', version }), 'utf8');
   fs.writeFileSync(path.join(src, 'dist', 'utils.js'), utilsSource, 'utf8');
   fs.writeFileSync(path.join(src, 'dist', 'preload.js'), '"use strict";\nconst electron_1 = require("electron");\n', 'utf8');
+  if (mainSource) fs.writeFileSync(path.join(src, 'dist', 'main.js'), mainSource, 'utf8');
   const out = path.join(dir, `app-${version}-${rand}.asar`);
   await builtinAsar.createPackageWithOptions(src, out, {});
   fs.rmSync(src, { recursive: true, force: true });
@@ -123,7 +124,18 @@ test('Antigravity 2.34.0 ASAR 端到端安装、原位重装与无损原位还�
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  const asarPath = await createMockAsar(tmpDir, '2.34.0', SAMPLE_V234_UTILS);
+  const mainSource = [
+    'const electron_1 = require("electron");',
+    'const gotTheLock = electron_1.app.requestSingleInstanceLock();',
+    'if (!gotTheLock) {',
+    '    electron_1.app.quit();',
+    '    process.exit(0);',
+    '}',
+    'electron_1.app.whenReady();',
+    ''
+  ].join('\r\n');
+  const asarPath = await createMockAsar(tmpDir, '2.34.0', SAMPLE_V234_UTILS, mainSource);
+  const extractMain = () => builtinAsar.extractFile(asarPath, 'dist/main.js').toString('utf8');
 
   // 1. 首次安装
   const manifest1 = await install({ path: asarPath, pureMeterOnly: true });
@@ -132,6 +144,12 @@ test('Antigravity 2.34.0 ASAR 端到端安装、原位重装与无损原位还�
   assert.ok(patchedUtils1.includes('installContextMeter(win)'));
   assert.ok(patchedUtils1.includes('void loadHubWindowUrl(win, url, { skipBootstrapMint });'));
   new vm.Script(patchedUtils1, { filename: 'dist/utils.js' });
+  const patchedMain = extractMain();
+  if (process.platform === 'win32') {
+    assert.match(patchedMain, /process\.exit\(0\);\r\n\}\n[^\n]*commitAccountSwitchAtStartup[^\n]*\r\nelectron_1\.app\.whenReady/);
+  } else {
+    assert.equal(patchedMain, mainSource);
+  }
 
   // 2. 再次安装（走原位清洗重装路径）
   const manifest2 = await install({ path: asarPath, pureMeterOnly: true });
@@ -140,6 +158,7 @@ test('Antigravity 2.34.0 ASAR 端到端安装、原位重装与无损原位还�
   assert.equal(patchedUtils2.split('installContextMeter(win)').length, 2, '重装不得重复堆叠挂载点');
   assert.ok(patchedUtils2.includes('void loadHubWindowUrl(win, url, { skipBootstrapMint });'));
   new vm.Script(patchedUtils2, { filename: 'dist/utils.js' });
+  assert.equal(extractMain(), patchedMain);
 
   // 3. 原位卸载还原
   const resRestore = await restore({ path: asarPath, inPlace: true });
@@ -148,6 +167,7 @@ test('Antigravity 2.34.0 ASAR 端到端安装、原位重装与无损原位还�
   assert.equal(verifyCleanStructure(restoredUtils), true);
   assert.ok(!restoredUtils.includes('installContextMeter'));
   assert.ok(restoredUtils.includes('void loadHubWindowUrl(win, url, { skipBootstrapMint });'));
+  assert.equal(extractMain(), mainSource);
 });
 
 // ============================================================================

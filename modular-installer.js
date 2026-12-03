@@ -12,6 +12,20 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
+const ACCOUNT_SWITCH_BOOT_HOOK = 'try { require("./meter-main").commitAccountSwitchAtStartup(); } catch {}';
+
+function cleanMainSource(source) {
+  return source
+    .replaceAll(`\n${ACCOUNT_SWITCH_BOOT_HOOK}\r\n`, '\r\n')
+    .replaceAll(`\n${ACCOUNT_SWITCH_BOOT_HOOK}\n`, '\n');
+}
+
+function injectAccountSwitchBootHook(source) {
+  const singleInstanceGuard = /const gotTheLock = electron_1\.app\.requestSingleInstanceLock\(\);\r?\nif \(!gotTheLock\) \{\r?\n +electron_1\.app\.quit\(\);\r?\n +process\.exit\(0\);\r?\n\}/g;
+  if ([...source.matchAll(singleInstanceGuard)].length !== 1) return source;
+  return source.replace(singleInstanceGuard, block => `${block}\n${ACCOUNT_SWITCH_BOOT_HOOK}`);
+}
+
 // 成对标记定义
 const TAGS = {
   PROXY_START: '// --- Antigravity Proxy NoTun Injection Start ---',
@@ -619,6 +633,8 @@ module.exports = {
   generateChinesePreloadCode,
   cleanUtilsSource,
   cleanPreloadSource,
+  cleanMainSource,
+  injectAccountSwitchBootHook,
   findWindowLoadHookTarget,
   injectWindowLoadHook,
   diagnoseCleanStructure,

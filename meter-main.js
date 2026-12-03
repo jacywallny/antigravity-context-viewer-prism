@@ -47,6 +47,23 @@ function isHostVersionAtLeast(targetVersion = '2.34.0') {
 }
 const { PROJECT_VERSION } = require('./modules-config');
 const MAIN_STARTED_AT = Date.now();
+const ACCOUNT_SWITCH_ARG = '--ag-meter-account-switch=';
+let accountSwitchStartupReady = false;
+
+function commitAccountSwitchAtStartup() {
+  if (process.platform !== 'win32' || !isHostVersionAtLeast('2.34.0')) return;
+  accountSwitchStartupReady = true;
+  const index = process.argv.findIndex(arg => arg.startsWith(ACCOUNT_SWITCH_ARG));
+  if (index < 0) return;
+  const [arg] = process.argv.splice(index, 1);
+  require('./meter-accounts').createAccountsManager()
+    .commitStartupAccountSwitch(arg.slice(ACCOUNT_SWITCH_ARG.length));
+}
+
+function restartHostForAccountSwitch(event, request) {
+  if (!request?.startupNonce) return handleRestartHost(event);
+  return handleRestartHost(event, { args: [...process.argv.slice(1), ACCOUNT_SWITCH_ARG + request.startupNonce] });
+}
 const MAIN_CAPABILITIES = {
   scan: true,
   tokenHistory: true,
@@ -856,6 +873,7 @@ function registerMeterIpcHandlers(ipcMain) {
         const ov = mgr.getOverviewState();
         if (!switchInFlight && ov.autoSwitch?.enabled) {
           const requiresClientRestart = isHostVersionAtLeast('2.34.0');
+          const deferCredentialWrite = requiresClientRestart && process.platform === 'win32';
           const openWindowCount = countOpenHostWindows();
           const hasRestartApi = typeof app?.relaunch === 'function' && typeof app?.quit === 'function';
           const isGeneratingNow = options?.isGenerating === true;
@@ -864,6 +882,7 @@ function registerMeterIpcHandlers(ipcMain) {
             && !isGeneratingNow
             && !hasUnsavedDraft
             && openWindowCount <= 1
+            && (!deferCredentialWrite || accountSwitchStartupReady)
             && hasRestartApi;
           const blockedRestartReason = !canRestart
             ? (isGeneratingNow
@@ -971,7 +990,8 @@ function registerMeterIpcHandlers(ipcMain) {
               }
               return { ok: true };
             },
-            restartClient: canRestart ? () => handleRestartHost(event) : undefined
+            deferCredentialWrite,
+            restartClient: canRestart ? request => restartHostForAccountSwitch(event, request) : undefined
           });
           if (accountSyncResult && typeof accountSyncResult === 'object') {
             accountSyncResult.overview = mgr.getOverviewState();
@@ -1312,7 +1332,9 @@ function registerMeterIpcHandlers(ipcMain) {
       const mgr = getSharedAccountsManager({ origin: url.origin, getLiveOrigins: getActiveHubWindowOrigins });
       let restartClient;
       const requiresClientRestart = isHostVersionAtLeast('2.34.0');
+      const deferCredentialWrite = requiresClientRestart && process.platform === 'win32';
       if (payload?.action === 'switch' && requiresClientRestart
+        && (!deferCredentialWrite || accountSwitchStartupReady)
         && typeof app?.relaunch === 'function' && typeof app?.quit === 'function') {
         const { dialog } = require('electron');
         const zh = /^zh/i.test(app.getLocale?.() || '');
@@ -1326,10 +1348,11 @@ function registerMeterIpcHandlers(ipcMain) {
         if (result.response !== 0) {
           return { ok: false, cancelled: true, reason: 'user_cancelled_restart', overview: mgr.getOverviewState() };
         }
-        restartClient = () => handleRestartHost(event);
+        restartClient = request => restartHostForAccountSwitch(event, request);
       }
       return await dispatchAccountsAction(mgr, payload || {}, {
         restartClient,
+        deferCredentialWrite,
         requiresClientRestart,
         allowManualRestartPending: requiresClientRestart && !restartClient
       });
@@ -2207,6 +2230,7 @@ exports.shouldInterceptWindowClose = shouldInterceptWindowClose;
 exports.isHostRunInBackgroundEnabled = isHostRunInBackgroundEnabled;
 exports.getWindowWebContents = getWindowWebContents;
 exports.getActiveHubWindowOrigins = getActiveHubWindowOrigins;
+exports.commitAccountSwitchAtStartup = commitAccountSwitchAtStartup;
 exports.countOpenHostWindows = countOpenHostWindows;
 exports.getMeterSource = getMeterSource;
 exports.clearMeterSourceCacheForTest = clearMeterSourceCacheForTest;

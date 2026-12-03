@@ -621,10 +621,25 @@ function ensureDir(dirPath) {
 }
 
 function atomicWriteJson(filePath, obj) {
+  atomicWriteText(filePath, JSON.stringify(obj, null, 2));
+}
+
+function atomicWriteText(filePath, contents) {
   ensureDir(path.dirname(filePath));
-  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmpPath, JSON.stringify(obj, null, 2), 'utf8');
-  fs.renameSync(tmpPath, filePath);
+  const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmpPath, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmpPath, filePath);
+  } finally {
+    try { fs.unlinkSync(tmpPath); } catch { }
+  }
+}
+
+function credentialSwitchProof(nonce, credential) {
+  return crypto.createHmac('sha256', nonce)
+    .update(JSON.stringify([credential.accessToken || '', credential.refreshToken || '',
+      credential.expiresAt || '', credential.idToken || '']))
+    .digest('hex');
 }
 
 function readJsonSafe(filePath, fallback = null) {
@@ -973,12 +988,23 @@ public class AgCredMan {
   [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
   public static extern bool CredWrite([In] ref CREDENTIAL userCredential, [In] uint flags);
 
+  [DllImport("advapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+  private static extern bool CredDelete(string target, uint type, uint flags);
+
+  public static bool Remove(string target) {
+    return CredDelete(target, 1, 0) || Marshal.GetLastWin32Error() == 1168;
+  }
+
   [DllImport("advapi32.dll", SetLastError = true)]
   public static extern void CredFree([In] IntPtr buffer);
 
   public static string ReadUtf8(string target) {
     IntPtr ptr;
-    if (!CredRead(target, 1, 0, out ptr)) return null;
+    if (!CredRead(target, 1, 0, out ptr)) {
+      int error = Marshal.GetLastWin32Error();
+      if (error == 1168) return null;
+      throw new System.ComponentModel.Win32Exception(error);
+    }
     try {
       CREDENTIAL c = (CREDENTIAL)Marshal.PtrToStructure(ptr, typeof(CREDENTIAL));
       if (c.CredentialBlobSize == 0 || c.CredentialBlob == IntPtr.Zero) return "";
@@ -1010,6 +1036,22 @@ public class AgCredMan {
 "@
 `;
 
+function runWindowsCredentialHelper(command, input = '') {
+  // Relaunched Electron can inherit a PATH containing launcher shims.
+  const windowsDir = process.env.SystemRoot || process.env.WINDIR || 'C:\\Windows';
+  const powershell = path.join(windowsDir, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const script = `$ErrorActionPreference = 'Stop'\n[Console]::OutputEncoding = [Text.Encoding]::UTF8\n${WIN_CREDMGR_PS_PREFIX}\n${command}\n`;
+  const encodedCommand = Buffer.from(script, 'utf16le').toString('base64');
+  const result = spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', encodedCommand], {
+    input,
+    encoding: 'utf8',
+    timeout: 12000,
+    windowsHide: true
+  });
+  const failure = result.error?.code || (result.status !== 0 ? `exit ${result.status ?? 'unknown'}` : null);
+  return { output: result.stdout || '', failure };
+}
+
 function createDefaultSystemCredentialStore(dirs = {}) {
   const homeDir = dirs.homeDir || os.homedir();
   const appDataDir = dirs.appDataDir || process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
@@ -1029,33 +1071,99 @@ function createDefaultSystemCredentialStore(dirs = {}) {
       return { desktopDbPath, ideDbPath, googleAccountsPath, oauthCredsPath, jetskiTokenPath, cliTokenPath };
     },
 
-    readWindowsSystemCredential() {
+    readWindowsSystemCredential(strict = false) {
       if (process.platform !== 'win32') return null;
-      const script = `${WIN_CREDMGR_PS_PREFIX}\n$v = [AgCredMan]::ReadUtf8('gemini:antigravity')\nif ($null -ne $v) { [Console]::Out.Write($v) }\n`;
-      const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], {
-        input: script,
-        encoding: 'utf8',
-        timeout: 6000,
-        windowsHide: true
-      });
-      if (res.status !== 0 || !res.stdout) return null;
-      try { return JSON.parse(res.stdout); } catch { return res.stdout; }
+      const { output, failure } = runWindowsCredentialHelper(
+        "$v = [AgCredMan]::ReadUtf8('gemini:antigravity')\n[Console]::Out.Write('AG_CRED_OK:' + [string]$v)"
+      );
+      const prefix = 'AG_CRED_OK:';
+      if (failure || !output.startsWith(prefix)) {
+        if (strict) throw new Error(`无法读取 Windows Credential Manager (${failure || '缺少回执'})`);
+        return null;
+      }
+      const raw = output.slice(prefix.length);
+      if (strict) return raw || null;
+      if (!raw) return null;
+      try { return JSON.parse(raw); } catch { return raw; }
     },
 
     writeWindowsSystemCredential(payloadObj) {
       if (process.platform !== 'win32') return { ok: false, skipped: true };
       const jsonStr = typeof payloadObj === 'string' ? payloadObj : JSON.stringify(payloadObj);
       const b64 = Buffer.from(jsonStr, 'utf8').toString('base64');
-      const script = `${WIN_CREDMGR_PS_PREFIX}\n$raw = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${b64}'))\n$ok = [AgCredMan]::WriteUtf8('gemini:antigravity', 'antigravity', $raw)\nif (-not $ok) { exit 2 }\n`;
-      const res = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '-'], {
-        input: script,
-        encoding: 'utf8',
-        timeout: 6000,
-        windowsHide: true
-      });
-      return res.status === 0
+      const { output, failure } = runWindowsCredentialHelper(
+        `$raw = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
+$ok = [AgCredMan]::WriteUtf8('gemini:antigravity', 'antigravity', $raw)
+if (-not $ok) { exit 2 }
+[Console]::Out.Write('AG_CRED_OK')`,
+        b64
+      );
+      return !failure && output.trim() === 'AG_CRED_OK'
         ? { ok: true }
-        : { ok: false, error: (res.stderr || `CredWrite exit ${res.status}`).trim() };
+        : { ok: false, error: `Windows Credential Manager 写入未确认 (${failure || '缺少回执'})` };
+    },
+
+    restoreWindowsSystemCredential(snapshot) {
+      if (snapshot !== null) return this.writeWindowsSystemCredential(snapshot).ok;
+      const { output, failure } = runWindowsCredentialHelper(
+        "if ([AgCredMan]::Remove('gemini:antigravity')) { [Console]::Out.Write('AG_CRED_OK') }"
+      );
+      return !failure && output.trim() === 'AG_CRED_OK';
+    },
+
+    applyWindowsDesktopCredential(credential) {
+      const expiryMs = Date.parse(credential.expiresAt);
+      if (!credential.accessToken || !credential.refreshToken || !(expiryMs > Date.now())) {
+        return { ok: false, error: '目标账号凭据缺失或已过期，请重新发起切号' };
+      }
+      const payload = {
+        token: {
+          access_token: credential.accessToken,
+          token_type: 'Bearer',
+          refresh_token: credential.refreshToken,
+          expiry: new Date(expiryMs).toISOString()
+        },
+        auth_method: 'consumer',
+        ...(credential.idToken ? { id_token: credential.idToken } : {})
+      };
+      if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > 2560) delete payload.id_token;
+      const encoded = JSON.stringify(payload);
+      if (Buffer.byteLength(encoded, 'utf8') > 2560) {
+        return { ok: false, error: '目标账号凭据超出 Windows Credential Manager 容量' };
+      }
+      const previous = this.readWindowsSystemCredential(true);
+      const previousFallback = fs.existsSync(jetskiTokenPath) ? fs.readFileSync(jetskiTokenPath, 'utf8') : null;
+      const write = this.writeWindowsSystemCredential(encoded);
+      if (!write.ok) {
+        // A helper can time out after the API call. Restore only if the new value landed.
+        const actual = this.readWindowsSystemCredential(true);
+        const rolledBack = actual === previous ||
+          (actual === encoded && this.restoreWindowsSystemCredential(previous) &&
+            this.readWindowsSystemCredential(true) === previous);
+        return { ...write, rolledBack };
+      }
+      let fallbackWritten = false;
+      try {
+        if (this.readWindowsSystemCredential(true) !== encoded) throw new Error('系统凭据回读与目标不符');
+        atomicWriteJson(jetskiTokenPath, payload);
+        fallbackWritten = true;
+        if (JSON.stringify(JSON.parse(fs.readFileSync(jetskiTokenPath, 'utf8'))) !== encoded) {
+          throw new Error('桌面回退凭据回读与目标不符');
+        }
+        return { ok: true };
+      } catch {
+        let rolledBack = false;
+        try {
+          const nativeRestored = this.restoreWindowsSystemCredential(previous) &&
+            this.readWindowsSystemCredential(true) === previous;
+          if (fallbackWritten) {
+            if (previousFallback === null) fs.unlinkSync(jetskiTokenPath);
+            else atomicWriteText(jetskiTokenPath, previousFallback);
+          }
+          rolledBack = nativeRestored;
+        } catch { }
+        return { ok: false, rolledBack, error: '启动前写入或核对桌面登录态失败' };
+      }
     },
 
     readMacKeychainCredential() {
@@ -1636,7 +1744,14 @@ async function fetchAccountQuotaViaCloudCode(accessToken, options = {}) {
 // =========================================================================
 
 function createAccountsManager(options = {}) {
-  const stateDir = options.stateDir || getStateDir();
+  const installStateDir = process.platform === 'win32' && process.versions.electron
+    ? readJsonSafe(path.join(__dirname, 'meter-manifest.json'))?.accountStateDir
+    : null;
+  const configuredStateDir = options.stateDir || (installStateDir && path.isAbsolute(installStateDir) ? installStateDir : getStateDir());
+  ensureDir(configuredStateDir);
+  // Keep the account file and its locks on the same physical path across
+  // packaged launches and restarts through a Windows directory junction.
+  const stateDir = fs.realpathSync.native(configuredStateDir);
   const homeDir = options.homeDir || os.homedir();
   const credStore = options.credentialStore || createDefaultSystemCredentialStore({
     homeDir,
@@ -1831,6 +1946,53 @@ function createAccountsManager(options = {}) {
     atomicWriteJson(storePath, store);
   }
 
+  function commitStartupAccountSwitch(nonce, isProcessRunning = pid => {
+    try { process.kill(pid, 0); return true; }
+    catch (error) { return error.code !== 'ESRCH'; }
+  }) {
+    if (!/^[a-f0-9]{32}$/.test(nonce || '')) return false;
+    const store = loadStore();
+    const pending = store.autoSwitchStatus.lastResult;
+    if (!pending?.restartPending || pending.startupNonce !== nonce ||
+        !Number.isSafeInteger(pending.pid) || pending.pid <= 0) return false;
+
+    // Consume the intent before touching credentials so it cannot replay on a later launch.
+    delete pending.startupNonce;
+    const proof = pending.credentialProof;
+    delete pending.credentialProof;
+    saveStore(store);
+    let result;
+    try {
+      const target = store.accounts[normalizeEmail(pending.toEmail)];
+      if (isProcessRunning(pending.pid)) throw new Error('旧客户端仍在运行，未写入凭据');
+      if (Date.now() - pending.atMs >= 120000 || !target?.credential || target.authInvalid) {
+        throw new Error('切号请求已超时或账号不可用，请重新切号');
+      }
+      if (proof !== credentialSwitchProof(nonce, target.credential)) {
+        throw new Error('重启前目标凭据发生变化，请重新发起切号');
+      }
+      const verifiedCredential = { ...target.credential };
+      const idEmail = decodeJwtEmail(verifiedCredential.idToken);
+      if (idEmail && idEmail !== normalizeEmail(pending.toEmail)) delete verifiedCredential.idToken;
+      result = credStore.applyWindowsDesktopCredential(verifiedCredential);
+    } catch (error) {
+      result = { ok: false, error: error.message };
+    }
+    if (result.ok) {
+      pending.credentialsWrittenAtMs = Date.now();
+    } else {
+      const isAutomatic = String(pending.trigger || '').startsWith('auto');
+      if (isAutomatic) store.autoSwitch.enabled = false;
+      pending.restartPending = false;
+      pending.rolledBack = result.rolledBack === true;
+      pending.error = result.error || '启动前写入凭据失败';
+      store.autoSwitchStatus.lastError = pending.error;
+      store.autoSwitchStatus.state = isAutomatic ? 'error' : (store.autoSwitch.enabled ? 'watching' : 'disabled');
+    }
+    saveStore(store);
+    return result.ok;
+  }
+
   function acquireSimpleLock(lockPath, ttlMs = 15000) {
     ensureDir(path.dirname(lockPath));
     const lockToken = `${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
@@ -1963,8 +2125,10 @@ function createAccountsManager(options = {}) {
       const fromEmailNorm = normalizeEmail(pending.fromEmail || '');
       const isNewProcess = pending.pid !== process.pid;
       const elapsedSinceStartMs = now - Number(pending.atMs || 0);
-      const verified = isNewProcess && Boolean(targetEmailNorm) && hostEmail === targetEmailNorm;
-      const newProcessWrongAccount = isNewProcess && Boolean(hostEmail) && hostEmail !== targetEmailNorm && elapsedSinceStartMs >= 25000;
+      const startupWritten = !pending.deferredCredentialWrite || Boolean(pending.credentialsWrittenAtMs);
+      const verified = isNewProcess && startupWritten && Boolean(targetEmailNorm) && hostEmail === targetEmailNorm;
+      const verificationAge = now - Number(pending.credentialsWrittenAtMs || pending.atMs || 0);
+      const newProcessWrongAccount = isNewProcess && startupWritten && Boolean(hostEmail) && hostEmail !== targetEmailNorm && verificationAge >= 25000;
       const timedOut = elapsedSinceStartMs >= 120000;
       if (!verified && !newProcessWrongAccount && !timedOut) {
         const email = switchStore.activeAccountEmail || null;
@@ -2010,8 +2174,8 @@ function createAccountsManager(options = {}) {
         debounceState.clear();
         saveStore(switchStore);
       } else {
-        let rolledBack = Boolean(fromEmailNorm && hostEmail === fromEmailNorm);
-        if (fromEmailNorm && switchStore.accounts[fromEmailNorm]?.credential?.refreshToken) {
+        let rolledBack = !pending.deferredCredentialWrite && Boolean(fromEmailNorm && hostEmail === fromEmailNorm);
+        if (!pending.deferredCredentialWrite && fromEmailNorm && switchStore.accounts[fromEmailNorm]?.credential?.refreshToken) {
           try {
             const origCred = switchStore.accounts[fromEmailNorm].credential;
             const rb = credStore.applyCredential({
@@ -2025,7 +2189,8 @@ function createAccountsManager(options = {}) {
             rolledBack = Boolean(rb?.ok) || rolledBack;
           } catch { }
         }
-        const failReason = newProcessWrongAccount
+        const failReason = !startupWritten ? '未收到新客户端写入凭据的确认，请确认已完整退出再重试'
+          : newProcessWrongAccount
           ? `客户端重启后仍回报 ${hostEmail}，未切换至 ${targetEmailNorm || '目标账号'}${rolledBack ? '，已回滚原账号凭据' : ''}`
           : `客户端重启验证超时，未确认切换到 ${targetEmailNorm || '目标账号'}${rolledBack ? '，已回滚原账号凭据' : ''}`;
         const isAutoTrigger = String(pending.trigger || '').startsWith('auto');
@@ -2096,43 +2261,46 @@ function createAccountsManager(options = {}) {
       const macCred = credStore.readMacKeychainCredential();
       const osCred = winCred || macCred || null;
       const dbItems = fs.existsSync(paths.desktopDbPath)
-        ? readStateDbItems(paths.desktopDbPath, ['antigravityUnifiedStateSync.oauthToken', 'antigravityUnifiedStateSync.userStatus'])
+        ? readStateDbItems(paths.desktopDbPath, ['antigravityUnifiedStateSync.oauthToken'])
         : {};
       const dbTok = parseUnifiedOAuthTokenTopicBase64(dbItems['antigravityUnifiedStateSync.oauthToken']);
-      const dbUser = parseUnifiedUserStatusTopicBase64(dbItems['antigravityUnifiedStateSync.userStatus']);
       const cliCreds = readJsonSafe(paths.oauthCredsPath, null);
-      const ga = readJsonSafe(paths.googleAccountsPath, null);
 
-      let accessToken = osCred?.token?.access_token || dbTok?.accessToken || cliCreds?.access_token || '';
-      const refreshToken = osCred?.token?.refresh_token || dbTok?.refreshToken || cliCreds?.refresh_token || '';
-      const idToken = osCred?.id_token || dbTok?.idToken || cliCreds?.id_token || '';
-      const expiresAt = osCred?.token?.expiry
-        || (dbTok?.expirySeconds ? new Date(dbTok.expirySeconds * 1000).toISOString() : null)
-        || (cliCreds?.expiry_date ? new Date(cliCreds.expiry_date).toISOString() : null);
+      // Keep the token pair and its identity from the same source.
+      const candidates = [
+        { accessToken: osCred?.token?.access_token, refreshToken: osCred?.token?.refresh_token,
+          idToken: osCred?.id_token, expiresAt: osCred?.token?.expiry },
+        { accessToken: dbTok?.accessToken, refreshToken: dbTok?.refreshToken, idToken: dbTok?.idToken,
+          expiresAt: dbTok?.expirySeconds ? new Date(dbTok.expirySeconds * 1000).toISOString() : null },
+        { accessToken: cliCreds?.access_token, refreshToken: cliCreds?.refresh_token, idToken: cliCreds?.id_token,
+          expiresAt: cliCreds?.expiry_date ? new Date(cliCreds.expiry_date).toISOString() : null }
+      ];
+      const credential = candidates.find(c => c.accessToken && c.refreshToken)
+        || candidates.find(c => c.accessToken);
 
-      if (!refreshToken && !accessToken) {
+      if (!credential) {
         return { ok: false, error: '当前本机未检测到可用 Antigravity 登录凭据' };
       }
 
-      let email = dbUser?.email || decodeJwtEmail(idToken) || normalizeEmail(ga?.active || '');
-      let name = dbUser?.name || '';
-      if (!email && typeof getHostUserStatusFn === 'function') {
-        try {
-          const hs = await getHostUserStatusFn();
-          email = normalizeEmail(hs?.email || hs?.userStatus?.email || '');
-        } catch { }
+      let info;
+      try {
+        info = await fetchGoogleUserInfo(credential.accessToken, customFetch);
+      } catch {
+        return { ok: false, error: '无法核验当前登录凭据的账号归属，请在 Antigravity 重新登录后再导入' };
       }
-      if (!email && accessToken) {
-        try {
-          const info = await fetchGoogleUserInfo(accessToken, customFetch);
-          email = info.email;
-          name = name || info.name;
-        } catch { }
-      }
-      if (!email) {
-        return { ok: false, error: '已找到本地 Token 但未能识别所属邮箱，请使用 Google OAuth 登录导入' };
+      if (typeof getHostUserStatusFn === 'function') {
+        let hs;
+        try { hs = await getHostUserStatusFn(); } catch { }
+        const hostEmail = normalizeEmail(hs?.email || hs?.userStatus?.email || '');
+        if (hostEmail && info.email !== hostEmail) {
+          return { ok: false, error: '本地凭据与 Antigravity 当前登录账号不一致，请重新登录后再导入' };
+        }
       }
 
+      const { email, name } = info;
+      if (decodeJwtEmail(credential.idToken) && decodeJwtEmail(credential.idToken) !== email) {
+        delete credential.idToken;
+      }
       const nowMs = Date.now();
       const store = loadStore();
       upsertAccountRecord(store, {
@@ -2140,7 +2308,7 @@ function createAccountsManager(options = {}) {
         name,
         source: 'client_import',
         oauthClientKey: 'antigravity_default',
-        credential: { accessToken, refreshToken, expiresAt, idToken },
+        credential,
         authInvalid: false,
         authError: null,
         lastUsedAtMs: nowMs
@@ -2539,14 +2707,14 @@ function createAccountsManager(options = {}) {
     /**
      * 刷新指定账号的 AccessToken（过期前 5 分钟自动刷新）并获取其云端配额快照 + 记录 ELV-57 配额对照区间
      */
-    async function ensureFreshTokenForAccount(email) {
+    async function ensureFreshTokenForAccount(email, forceRefresh = false, verifyOwner = false) {
       const clean = normalizeEmail(email);
       const store = loadStore();
       const rec = store.accounts[clean];
       if (!rec) throw new Error(`账号不存在: ${clean}`);
       const expiresAtMs = rec.credential?.expiresAt ? Date.parse(rec.credential.expiresAt) : 0;
       const isNearExpiry = !rec.credential?.accessToken || !Number.isFinite(expiresAtMs) || (expiresAtMs - Date.now() < 5 * 60 * 1000);
-      if (!isNearExpiry) return rec.credential;
+      if (!forceRefresh && !isNearExpiry) return rec.credential;
       if (!rec.credential?.refreshToken) {
         throw Object.assign(new Error('缺少 refresh_token，需要重新授权'), { isAuthInvalid: true });
       }
@@ -2561,15 +2729,23 @@ function createAccountsManager(options = {}) {
         const cfg = configsToTry[i];
         try {
           const refreshed = await refreshOAuthAccessToken(rec.credential.refreshToken, customFetch, cfg);
-          const nextStore = loadStore();
-          if (nextStore.accounts[clean]) {
-            nextStore.accounts[clean].credential = { ...nextStore.accounts[clean].credential, ...refreshed };
-            if (refreshed.oauthClientId) nextStore.accounts[clean].oauthClientId = refreshed.oauthClientId;
-            if (refreshed.oauthClientKey) nextStore.accounts[clean].oauthClientKey = refreshed.oauthClientKey;
-            nextStore.accounts[clean].authInvalid = false;
-            nextStore.accounts[clean].authError = null;
-            saveStore(nextStore);
+          if (verifyOwner) {
+            const identity = await fetchGoogleUserInfo(refreshed.accessToken, customFetch);
+            if (identity.email !== clean) {
+              throw new Error('目标账号的授权属于其他账号，请重新授权该账号');
+            }
           }
+          const nextStore = loadStore();
+          const current = nextStore.accounts[clean];
+          if (!current || current.credential?.refreshToken !== rec.credential.refreshToken) {
+            throw new Error('账号授权已更新，请重试');
+          }
+          current.credential = { ...current.credential, ...refreshed };
+          if (refreshed.oauthClientId) current.oauthClientId = refreshed.oauthClientId;
+          if (refreshed.oauthClientKey) current.oauthClientKey = refreshed.oauthClientKey;
+          current.authInvalid = false;
+          current.authError = null;
+          saveStore(nextStore);
           return refreshed;
         } catch (e) {
           lastErr = e;
@@ -2580,7 +2756,7 @@ function createAccountsManager(options = {}) {
       }
       if (lastErr?.isAuthInvalid) {
         const nextStore = loadStore();
-        if (nextStore.accounts[clean]) {
+        if (nextStore.accounts[clean]?.credential?.refreshToken === rec.credential.refreshToken) {
           nextStore.accounts[clean].authInvalid = true;
           nextStore.accounts[clean].authError = lastErr.message;
           saveStore(nextStore);
@@ -3069,6 +3245,10 @@ function createAccountsManager(options = {}) {
     const cleanTarget = normalizeEmail(targetEmail);
     if (!cleanTarget) return { ok: false, error: '目标账号邮箱无效' };
     if (inFlightSwitch) return { ok: false, error: '已有切号任务正在执行，请勿并发触发', busy: true };
+    if (opts.deferCredentialWrite === true && typeof opts.restartClient !== 'function') {
+      return { ok: false, deferred: true, reason: opts.blockedRestartReason || 'client_restart_unavailable',
+        error: '当前无法安全重启并切号，请先完整退出并重新打开 Antigravity' };
+    }
 
     const execSwitch = async () => {
       const callNowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
@@ -3107,6 +3287,7 @@ function createAccountsManager(options = {}) {
     }
 
       let preSnap = null;
+      const deferredCredentialWrite = opts.deferCredentialWrite === true;
       const preStore = loadStore();
       const preActiveEmail = preStore.activeAccountEmail || null;
       const switchStartMs = callNowMs;
@@ -3165,7 +3346,18 @@ function createAccountsManager(options = {}) {
         if (opts.skipTokenRefresh && targetRec.credential?.accessToken) {
           freshCred = targetRec.credential;
         } else {
-          freshCred = await ensureFreshTokenForAccount(cleanTarget);
+          freshCred = await ensureFreshTokenForAccount(cleanTarget, false, deferredCredentialWrite);
+        }
+        if (deferredCredentialWrite) {
+          let identity;
+          try {
+            identity = await fetchGoogleUserInfo(freshCred.accessToken, customFetch);
+          } catch (error) {
+            if (error.httpStatus !== 401) throw error;
+          }
+          if (identity?.email !== cleanTarget) {
+            freshCred = await ensureFreshTokenForAccount(cleanTarget, true, true);
+          }
         }
 
         // 3. 写入凭据前执行原子提交前核对（核实账号/空闲/单窗口/无未保存草稿等条件未发生变更）
@@ -3187,10 +3379,10 @@ function createAccountsManager(options = {}) {
         }
 
         // 4. 保存切换前系统凭据快照用于失败回滚（仅在确认切换生效后才切割账本活跃时段）
-        preSnap = credStore.captureSnapshot();
+        if (!deferredCredentialWrite) preSnap = credStore.captureSnapshot();
 
         // 5. 原子同步写入 OS 共享凭据、Desktop/IDE state.vscdb 及 CLI ~/.gemini
-        const writeRes = credStore.applyCredential({
+        const writeRes = deferredCredentialWrite ? { ok: true } : credStore.applyCredential({
           email: cleanTarget,
           name: targetRec.name,
           accessToken: freshCred.accessToken,
@@ -3240,8 +3432,8 @@ function createAccountsManager(options = {}) {
               if (typeof opts.onAbortRestartNotice === 'function') {
                 try { await opts.onAbortRestartNotice(preRestartCheck); } catch { }
               }
-              const rb = credStore.restoreSnapshot(preSnap);
-              const rolledBack = Boolean(rb?.ok !== false);
+              const rb = preSnap ? credStore.restoreSnapshot(preSnap) : null;
+              const rolledBack = Boolean(rb && rb.ok !== false);
               const abortMsg = preRestartCheck.error || '发起客户端重启前状态已变化，已回滚凭据并取消重启';
               finalizeFailureStore({ errMsg: abortMsg, rolledBack, verifiedEmail: preActiveEmail || '', atMs: callNowMs });
               const restoreSt = loadStore();
@@ -3266,7 +3458,8 @@ function createAccountsManager(options = {}) {
           }
           pendingStore.autoSwitchStatus.blockedReason = null;
           pendingStore.autoSwitchStatus.blockedMeta = null;
-          pendingStore.autoSwitchStatus.lastResult = {
+           const startupNonce = deferredCredentialWrite ? crypto.randomBytes(16).toString('hex') : null;
+           pendingStore.autoSwitchStatus.lastResult = {
             ok: false,
             restartPending: true,
             fromEmail: preActiveEmail,
@@ -3279,17 +3472,22 @@ function createAccountsManager(options = {}) {
             thresholdPct: noticeMeta.thresholdPct ?? null,
             currentRemPct: noticeMeta.currentRemPct ?? null,
             currentUsedPct: noticeMeta.currentUsedPct ?? null,
-            atMs: switchStartMs,
+             atMs: deferredCredentialWrite ? Date.now() : switchStartMs,
             pid: process.pid,
+             ...(startupNonce ? {
+               deferredCredentialWrite: true,
+               startupNonce,
+               credentialProof: credentialSwitchProof(startupNonce, freshCred)
+             } : {}),
             trigger: opts.trigger || 'manual'
           };
           pendingStore.autoSwitchStatus.lastError = null;
           saveStore(pendingStore);
-          const result = await opts.restartClient();
+           const result = await opts.restartClient(startupNonce ? { startupNonce } : undefined);
           if (result?.cancelled) {
-            const rb = credStore.restoreSnapshot(preSnap);
-            const rolledBack = Boolean(rb?.ok !== false);
-            const cancelMsg = '已取消重启客户端，已恢复原账号凭据';
+             const rb = preSnap ? credStore.restoreSnapshot(preSnap) : null;
+             const rolledBack = Boolean(rb && rb.ok !== false);
+             const cancelMsg = rolledBack ? '已取消重启客户端，已恢复原账号凭据' : '已取消重启客户端';
             finalizeFailureStore({ errMsg: cancelMsg, rolledBack, verifiedEmail: preActiveEmail || '', atMs: Date.now() });
             const stRestore = loadStore();
             stRestore.autoSwitchStatus.state = stRestore.autoSwitch?.enabled ? 'watching' : 'disabled';
@@ -3853,6 +4051,7 @@ function createAccountsManager(options = {}) {
     const swRes = await (optsSwitchExecutor(ctx))(chosen.email, {
       trigger: 'auto_switch',
       restartClient: ctx.restartClient,
+      deferCredentialWrite: ctx.deferCredentialWrite,
       requiresClientRestart: Boolean(ctx.requiresClientRestart),
       blockedRestartReason: ctx.blockedRestartReason,
       preCommitCheck: ctx.preCommitCheck,
@@ -3961,7 +4160,8 @@ function createAccountsManager(options = {}) {
     const targetCheck = validateAutoSwitchQuotaTarget(store.autoSwitch?.poolKey, store.autoSwitch?.windowKey);
     const rawAutoSwitchStatus = store.autoSwitchStatus || {};
     const consumedNoticeIds = normalizeConsumedNoticeIds(rawAutoSwitchStatus.consumedNoticeIds);
-    let normalizedLastResult = rawAutoSwitchStatus.lastResult || null;
+    const { startupNonce: _startupNonce, credentialProof: _credentialProof, ...publicLastResult } = rawAutoSwitchStatus.lastResult || {};
+    let normalizedLastResult = rawAutoSwitchStatus.lastResult ? publicLastResult : null;
     if (normalizedLastResult && typeof normalizedLastResult === 'object') {
       const hasExplicitNoticeId = Boolean(
         typeof normalizedLastResult.noticeId === 'string' && normalizedLastResult.noticeId.trim()
@@ -4021,6 +4221,7 @@ function createAccountsManager(options = {}) {
     getPaths: () => ({ storePath, switchLockPath, keepaliveLockPath }),
     loadStore,
     saveStore,
+    commitStartupAccountSwitch,
     getOverviewState,
     ackAutoSwitchNotice,
     detectCurrentActiveAccount,
@@ -4335,6 +4536,7 @@ async function dispatchAccountsAction(mgr, payload = {}, options = {}) {
       return {
         ...(await mgr.switchActiveAccount(payload.email, {
           restartClient: options.restartClient,
+          deferCredentialWrite: options.deferCredentialWrite,
           requiresClientRestart: Boolean(options.requiresClientRestart),
           allowManualRestartPending: Boolean(options.allowManualRestartPending),
           forceWhileBusy: Boolean(payload.forceWhileBusy),
