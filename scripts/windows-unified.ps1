@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Install','Status','RemoveLauncher')][string]$Action = 'Install',
+    [ValidateSet('Install','Check','Status','RemoveLauncher')][string]$Action = 'Install',
     [string]$AntigravityExe = (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'),
     [string]$PrismSource
 )
@@ -14,7 +14,6 @@ $taskName = 'Antigravity Prism Unified Recovery'
 $programs = [Environment]::GetFolderPath('Programs')
 $shortcutPath = Join-Path $programs 'Antigravity Prism.lnk'
 $statusShortcutPath = Join-Path $programs 'Antigravity Prism Recovery Status.lnk'
-$shell = New-Object -ComObject WScript.Shell
 
 function Stop-UnifiedRecovery {
     if (-not (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) { return }
@@ -38,6 +37,7 @@ if ($Action -eq 'RemoveLauncher') {
         Stop-UnifiedRecovery
         Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
     }
+    $shell = New-Object -ComObject WScript.Shell
     foreach ($link in @($shortcutPath, $statusShortcutPath)) {
         if (Test-Path -LiteralPath $link -PathType Leaf) {
             $saved = $shell.CreateShortcut($link)
@@ -48,11 +48,14 @@ if ($Action -eq 'RemoveLauncher') {
     return
 }
 
-$nodePath = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-$nodeVersion = (& $nodePath --version | Select-Object -First 1)
-if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v(\d+\.\d+\.\d+)$' -or [version]$Matches[1] -lt [version]'22.4.0') {
-    throw 'Node.js 22.4 or newer is required.'
+$nodePath = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+$nodeVersionOutput = ((& $nodePath --version) | Out-String).Trim()
+$nodeExit = $LASTEXITCODE
+$nodeVersionMatch = [regex]::Match($nodeVersionOutput, '(?m)^\s*v(?<Version>\d+\.\d+\.\d+)\s*$')
+if ($nodeExit -ne 0 -or -not $nodeVersionMatch.Success -or [version]$nodeVersionMatch.Groups['Version'].Value -lt [version]'22.4.0') {
+    throw "Node.js 22.4 or newer is required. Detected '$nodeVersionOutput' (exit $nodeExit) at '$nodePath'."
 }
+if ($Action -eq 'Check') { Write-Output "Node.js $($nodeVersionMatch.Groups['Version'].Value)"; return }
 $exe = (Get-Item -LiteralPath $AntigravityExe).FullName
 if ([IO.Path]::GetFileName($exe) -ne 'Antigravity.exe') { throw 'Select Antigravity.exe, not Antigravity IDE.' }
 $asar = Join-Path (Split-Path -Parent $exe) 'resources\app.asar'
@@ -129,6 +132,7 @@ Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $trigger
 if (Test-Path -LiteralPath $stopRequest -PathType Leaf) { Remove-Item -LiteralPath $stopRequest }
 Start-ScheduledTask -TaskName $taskName
 
+$shell = New-Object -ComObject WScript.Shell
 $link = $shell.CreateShortcut($shortcutPath)
 $link.TargetPath = $wscript
 $link.Arguments = $baseArgs + 'launch' + $configArg
