@@ -41,7 +41,7 @@ function makeSupervisor(config, dependencies = {}) {
   const hotLoad = dependencies.hotLoad || (() => loadCurrentWindow(config));
   const persist = dependencies.persist || (state => {
     const written = safeWriteJsonSync(config.statusPath, state);
-    if (!written.ok) throw Object.assign(new Error('Could not write recovery status'), { code: written.code });
+    if (!written.ok) throw Object.assign(new Error(`Could not write recovery status: ${written.error || written.phase}`), { code: written.code });
   });
   const previous = dependencies.previous ?? readJson(config.statusPath);
   const options = { asarPath: config.asarPath, stateDir: config.stateDir };

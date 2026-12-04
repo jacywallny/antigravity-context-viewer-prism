@@ -2,12 +2,13 @@
 param(
     [ValidateSet('Install','Check','Status','RemoveLauncher')][string]$Action = 'Install',
     [string]$AntigravityExe = (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'),
-    [string]$PrismSource
+    [string]$PrismSource,
+    [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'AntigravityPrismUnified')
 )
 
 $ErrorActionPreference = 'Stop'
 $sourceRoot = Split-Path -Parent $PSScriptRoot
-$root = Join-Path $env:LOCALAPPDATA 'AntigravityPrismUnified'
+$root = [IO.Path]::GetFullPath($InstallRoot)
 $statusPath = Join-Path $root 'status.json'
 $stopRequest = Join-Path $root 'stop-requested'
 $taskName = 'Antigravity Prism Unified Recovery'
@@ -16,8 +17,14 @@ $shortcutPath = Join-Path $programs 'Antigravity Prism.lnk'
 $statusShortcutPath = Join-Path $programs 'Antigravity Prism Recovery Status.lnk'
 
 function Stop-UnifiedRecovery {
-    if (-not (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) { return }
-    Set-Content -LiteralPath $stopRequest -Value 'stop' -Encoding ASCII
+    $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+    if (-not $existing -or $existing.State -ne 'Running') { return }
+    $existingRoot = $root
+    # A reinstall can move the runtime. Signal the previously registered watch process.
+    if ($existing.Actions[0].Arguments -match '"([^"]+\\runtime-[0-9a-f]+)\\config\.json"\s*$') {
+        $existingRoot = Split-Path -Parent $Matches[1]
+    }
+    Set-Content -LiteralPath (Join-Path $existingRoot 'stop-requested') -Value 'stop' -Encoding ASCII
     $deadline = [DateTime]::UtcNow.AddSeconds(12)
     do {
         $state = (Get-ScheduledTask -TaskName $taskName).State
@@ -60,6 +67,18 @@ $exe = (Get-Item -LiteralPath $AntigravityExe).FullName
 if ([IO.Path]::GetFileName($exe) -ne 'Antigravity.exe') { throw 'Select Antigravity.exe, not Antigravity IDE.' }
 $asar = Join-Path (Split-Path -Parent $exe) 'resources\app.asar'
 if (-not (Test-Path -LiteralPath $asar -PathType Leaf)) { throw 'Antigravity resources\app.asar was not found.' }
+[IO.Directory]::CreateDirectory($root) | Out-Null
+$probeFile = Join-Path $root ('write-test-' + [guid]::NewGuid().ToString('N'))
+try {
+    & $nodePath -e 'const f=require(`node:fs`),p=process.argv[1];f.writeFileSync(p,`Prism recovery status write test`);f.renameSync(p,p+`.done`)' $probeFile
+    if ($LASTEXITCODE -ne 0) { throw 'Node could not rename a file in the installation directory.' }
+} catch {
+    throw "Could not atomically write to '$root'. Choose another local directory with -InstallRoot. $($_.Exception.Message)"
+} finally {
+    foreach ($probe in @($probeFile, "$probeFile.done")) {
+        if ([IO.File]::Exists($probe)) { Remove-Item -LiteralPath $probe }
+    }
+}
 
 $theme = Join-Path $env:USERPROFILE '.gemini\config\plugins\obsidian-prism\plugin.json'
 if (-not (Test-Path -LiteralPath $theme -PathType Leaf)) {
@@ -120,7 +139,7 @@ $wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
 $baseArgs = '//B //Nologo "' + $bridge + '" "' + $nodePath + '" "' + $runner + '" '
 $configArg = ' "' + $configPath + '"'
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
-$taskAction = New-ScheduledTaskAction -Execute $wscript -Argument ($baseArgs + 'watch' + $configArg) -WorkingDirectory $runtime
+$taskAction = New-ScheduledTaskAction -Execute $wscript -Argument ($baseArgs + 'watch' + $configArg)
 $trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity
 $principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
 $settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `
