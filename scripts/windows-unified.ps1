@@ -58,7 +58,16 @@ if (-not (Test-Path -LiteralPath $asar -PathType Leaf)) { throw 'Antigravity res
 
 $theme = Join-Path $env:USERPROFILE '.gemini\config\plugins\obsidian-prism\plugin.json'
 if (-not (Test-Path -LiteralPath $theme -PathType Leaf)) {
-    if (-not $PrismSource) { $PrismSource = Join-Path $sourceRoot 'vendor\obsidian-prism' }
+    if (-not $PrismSource) {
+        $bundled = Join-Path $sourceRoot 'vendor\obsidian-prism-source.zip'
+        if (Test-Path -LiteralPath $bundled -PathType Leaf) {
+            $vendor = Join-Path $root ('prism-source-' + [guid]::NewGuid().ToString('N'))
+            Expand-Archive -LiteralPath $bundled -DestinationPath $vendor
+            $PrismSource = Join-Path $vendor 'obsidian-prism'
+        } else {
+            $PrismSource = Join-Path $sourceRoot 'vendor\obsidian-prism'
+        }
+    }
     $themeInstaller = Join-Path $PrismSource 'tools\install-plugin.cjs'
     if (-not (Test-Path -LiteralPath $themeInstaller -PathType Leaf)) {
         throw 'Install Obsidian Prism first, or supply a trusted matching Prism source tree with -PrismSource.'

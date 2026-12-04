@@ -12,7 +12,7 @@ Obsidian Prism 由 RMvdesi 开发，按 GPL-3.0 发布，独立安装。此分�
 
 ### Windows 统一启动和更新恢复
 
-已有 Obsidian Prism 和 Node.js 22+ 时，在解压后的 Windows 发布包运行 `install-prism-unified.bat`，以后从开始菜单打开 **Antigravity Prism**。安装复用主题、账号和规则，通过独立的 Windows 用户计划任务 `Antigravity Prism Unified Recovery` 检测宿主更新；原有 Antigravity 快捷方式保持可用。新机器可用 `install-prism-unified.bat -PrismSource "可信的 Obsidian Prism 源码目录"` 调用 Prism 自己的安装程序，默认发布包不重新分发 Prism。
+在装有 Antigravity 和 Node.js 22+ 的 Windows 上，解压预览包并运行 `install-prism-unified.bat`，以后从开始菜单打开 **Antigravity Prism**。安装保留已有主题、账号和规则，通过用户计划任务 `Antigravity Prism Unified Recovery` 检测宿主更新；原有快捷方式保持可用。还没装主题时，预览包会调用包内固定版本 Obsidian Prism 的原版安装程序。Prism 官方源码、GPL-3.0 许可证和公告完整保存在 `vendor/obsidian-prism-source.zip`，与本仓库的 MIT 代码分别提供。自己准备主题源码时也可用 `-PrismSource "源码目录"` 指定。
 
 更新后先等宿主文件稳定，通过预检才备份并恢复 Context Viewer，替换前再次核对新版文件。运行中的窗口若有调试端口可临时挂载；完整切号需要下一次正常冷启动加载宿主钩子。守护任务不会关闭正在运行的 Antigravity，也不会变更账号或侧栏。新版不兼容、应用包被占用或等待冷启动时，可从开始菜单的 **Antigravity Prism Recovery Status** 查看状态；不兼容时保留官方程序，等待适配。
 

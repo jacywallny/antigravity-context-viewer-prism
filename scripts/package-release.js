@@ -17,6 +17,8 @@ const outDirArgIdx = process.argv.indexOf('--out-dir');
 const DIST_DIR = outDirArgIdx !== -1 && process.argv[outDirArgIdx + 1]
   ? path.resolve(process.argv[outDirArgIdx + 1])
   : (process.env.DIST_DIR ? path.resolve(process.env.DIST_DIR) : path.join(ROOT_DIR, 'dist', 'release'));
+const prismSourceArgIdx = process.argv.indexOf('--prism-source-zip');
+const prismSourceEntry = 'vendor/obsidian-prism-source.zip';
 
 const COMMON_FILES = [
   'cli.js',
@@ -250,18 +252,19 @@ function getVersion() {
 
 // Write ZIP metadata directly so timestamps, permissions and entry order do not
 // depend on the checkout filesystem or the OS archive tool.
-function createReleaseZip(fileList, helperPath) {
+function createReleaseZip(fileList, helperPath, prismSourcePath) {
   const localChunks = [];
   const centralChunks = [];
   let localOffset = 0;
   const dosDate = ((2020 - 1980) << 9) | (1 << 5) | 1;
 
   for (const relative of fileList) {
-    const file = relative === 'scripts/cli-window-helper.exe' && helperPath
-      ? path.resolve(helperPath) : path.join(ROOT_DIR, relative);
+    const file = relative === 'scripts/cli-window-helper.exe' && helperPath ? path.resolve(helperPath)
+      : relative === prismSourceEntry && prismSourcePath ? path.resolve(prismSourcePath)
+      : path.join(ROOT_DIR, relative);
     if (!fs.existsSync(file)) throw new Error(`缺少必需的发布文件: ${relative}`);
     let raw = fs.readFileSync(file);
-    if (!relative.endsWith('.exe')) {
+    if (!/\.(exe|zip)$/i.test(relative)) {
       const lf = raw.toString('utf8').replace(/\r\n/g, '\n');
       raw = Buffer.from(relative.endsWith('.bat') ? lf.replace(/\n/g, '\r\n') : lf);
     }
@@ -309,7 +312,8 @@ function packagePlatform(plat, version, options = {}) {
   const zipPath = path.join(targetDistDir, zipFilename);
 
   fs.mkdirSync(targetDistDir, { recursive: true });
-  const archive = createReleaseZip([...COMMON_FILES, ...plat.scripts].sort(), options.helperPath);
+  const archive = createReleaseZip(options.files || [...COMMON_FILES, ...plat.scripts].sort(),
+    options.helperPath, options.prismSourcePath);
   fs.writeFileSync(zipPath, archive);
   const sz = archive.length;
   const sha = crypto.createHash('sha256').update(archive).digest('hex');
@@ -318,6 +322,10 @@ function packagePlatform(plat, version, options = {}) {
 }
 
 function main(options = {}) {
+  const prismSourcePath = options.prismSourcePath || (prismSourceArgIdx !== -1
+    ? process.argv[prismSourceArgIdx + 1] : null);
+  if (prismSourceArgIdx !== -1 && !prismSourcePath) throw new Error('--prism-source-zip requires a local ZIP path');
+  const prismSourceSha = prismSourcePath ? sha256File(prismSourcePath) : null;
   const helperInfo = ensureWindowsHelper(options);
   const targetDistDir = options.distDir ? path.resolve(options.distDir) : DIST_DIR;
 
@@ -335,10 +343,13 @@ function main(options = {}) {
     // 彻底消除归档器在条目元数据与读取顺序上的非确定性
     const builtBySignature = new Map();
     for (const plat of PLATFORMS) {
+      const includePrism = plat.name.startsWith('windows_') && prismSourcePath;
+      const files = [...COMMON_FILES, ...plat.scripts, ...(includePrism ? [prismSourceEntry] : [])].sort();
       const signature = JSON.stringify({
         version,
-        files: [...COMMON_FILES, ...plat.scripts].slice().sort(),
-        helper: helperInfo.helperSha256 || null
+        files,
+        helper: helperInfo.helperSha256 || null,
+        prismSource: includePrism ? prismSourceSha : null,
       });
       const cached = builtBySignature.get(signature);
       if (cached) {
@@ -356,7 +367,10 @@ function main(options = {}) {
         results.push(reused);
         continue;
       }
-      const r = packagePlatform(plat, version, { distDir: targetDistDir, helperPath: helperInfo.helperPath });
+      const r = packagePlatform(plat, version, {
+        distDir: targetDistDir, helperPath: helperInfo.helperPath,
+        files, prismSourcePath: includePrism ? prismSourcePath : null,
+      });
       builtBySignature.set(signature, r);
       results.push(r);
     }

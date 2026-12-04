@@ -30,9 +30,29 @@ jobs:
           $null = [System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $PWD 'scripts\windows-unified.ps1'), [ref]$null, [ref]$parseErrors)
           if ($parseErrors) { $parseErrors; exit 1 }
+      - name: Check out pinned Obsidian Prism source
+        uses: actions/checkout@v4
+        with:
+          repository: RMvdesi/obsidian-prism
+          ref: bf64fdc9ced2e485b60816e334601a565e1e144b
+          path: .preview-vendor/obsidian-prism
+          persist-credentials: false
+      - name: Verify upstream installation in isolation and archive source
+        shell: pwsh
+        run: |
+          $source = Join-Path $PWD '.preview-vendor/obsidian-prism'
+          $target = Join-Path $env:RUNNER_TEMP 'obsidian-prism-test'
+          node (Join-Path $source 'tools/install-plugin.cjs') --install --target $target --no-daemon --no-cdp --no-shortcuts --no-launcher
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((Get-Content -LiteralPath (Join-Path $target 'plugin.json') -Raw | ConvertFrom-Json).version -ne '1.0.9-beta.2') {
+            throw 'Prism test installation did not produce the pinned theme version'
+          }
+          $zip = Join-Path $env:RUNNER_TEMP 'obsidian-prism-source.zip'
+          git -C $source archive --format=zip --prefix=obsidian-prism/ -o $zip HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
       - name: Compile helper and package preview
         shell: pwsh
-        run: node scripts/package-release.js --out-dir dist/preview
+        run: node scripts/package-release.js --out-dir dist/preview --prism-source-zip (Join-Path $env:RUNNER_TEMP 'obsidian-prism-source.zip')
       - name: Verify packaged integration entry points
         shell: pwsh
         run: |
@@ -41,7 +61,7 @@ jobs:
           foreach ($archive in $archives) {
             $zf = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
             try {
-              foreach ($entry in 'install-prism-unified.bat','windows-unified.js','scripts/windows-unified.ps1','scripts/cli-window-helper.exe') {
+              foreach ($entry in 'install-prism-unified.bat','windows-unified.js','scripts/windows-unified.ps1','scripts/cli-window-helper.exe','vendor/obsidian-prism-source.zip') {
                 if (-not ($zf.Entries.FullName | Where-Object { $_ -eq $entry -or $_.EndsWith("/$entry") })) {
                   throw "Missing $entry in $($archive.Name)"
                 }
