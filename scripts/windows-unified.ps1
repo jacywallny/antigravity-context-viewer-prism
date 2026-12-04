@@ -49,8 +49,10 @@ if ($Action -eq 'RemoveLauncher') {
 }
 
 $nodePath = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-& $nodePath -e 'if(Number(process.versions.node.split(".")[0])<22)process.exit(1)'
-if ($LASTEXITCODE -ne 0) { throw 'Node.js 22 or newer is required.' }
+$nodeVersion = (& $nodePath --version | Select-Object -First 1)
+if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch '^v(\d+\.\d+\.\d+)$' -or [version]$Matches[1] -lt [version]'22.4.0') {
+    throw 'Node.js 22.4 or newer is required.'
+}
 $exe = (Get-Item -LiteralPath $AntigravityExe).FullName
 if ([IO.Path]::GetFileName($exe) -ne 'Antigravity.exe') { throw 'Select Antigravity.exe, not Antigravity IDE.' }
 $asar = Join-Path (Split-Path -Parent $exe) 'resources\app.asar'

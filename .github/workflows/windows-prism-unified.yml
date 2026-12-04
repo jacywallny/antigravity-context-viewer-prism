@@ -30,6 +30,15 @@ jobs:
           $null = [System.Management.Automation.Language.Parser]::ParseFile(
             (Join-Path $PWD 'scripts\windows-unified.ps1'), [ref]$null, [ref]$parseErrors)
           if ($parseErrors) { $parseErrors; exit 1 }
+          # The batch entry uses inbox PowerShell. An intentionally missing host must
+          # reach the path check, after native Node invocation and version validation.
+          $installer = Join-Path $PWD 'scripts\windows-unified.ps1'
+          $missing = Join-Path $env:RUNNER_TEMP 'not-present\Antigravity.exe'
+          $PSNativeCommandUseErrorActionPreference = $false
+          $hostCheck = (& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File $installer -AntigravityExe $missing 2>&1 | Out-String)
+          if ($LASTEXITCODE -eq 0 -or $hostCheck -notmatch 'not-present') {
+            throw "Windows PowerShell installer did not reach host validation: $hostCheck"
+          }
       - name: Check out pinned Obsidian Prism source
         uses: actions/checkout@v4
         with:
