@@ -1,0 +1,63 @@
+name: Windows Prism Unified Preview
+
+on:
+  push:
+    branches:
+      - feat/windows-prism-unified
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run test suite
+        shell: pwsh
+        run: npm test
+      - name: Test automatic recovery and validate the Windows installer
+        shell: pwsh
+        run: |
+          node --test windows-unified.test.js
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $parseErrors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PWD 'scripts\windows-unified.ps1'), [ref]$null, [ref]$parseErrors)
+          if ($parseErrors) { $parseErrors; exit 1 }
+      - name: Compile helper and package preview
+        shell: pwsh
+        run: node scripts/package-release.js --out-dir dist/preview
+      - name: Verify packaged integration entry points
+        shell: pwsh
+        run: |
+          $archives = @(Get-ChildItem -LiteralPath 'dist/preview' -Filter '*windows*.zip')
+          if ($archives.Count -ne 2) { throw 'Expected both Windows platform archives' }
+          foreach ($archive in $archives) {
+            $zf = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
+            try {
+              foreach ($entry in 'install-prism-unified.bat','windows-unified.js','scripts/windows-unified.ps1','scripts/cli-window-helper.exe') {
+                if (-not ($zf.Entries.FullName | Where-Object { $_ -eq $entry -or $_.EndsWith("/$entry") })) {
+                  throw "Missing $entry in $($archive.Name)"
+                }
+              }
+            } finally { $zf.Dispose() }
+            $sha = (Get-FileHash -LiteralPath $archive.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            $expected = "$sha  $($archive.Name)"
+            if (-not (Select-String -LiteralPath 'dist/preview/checksums.txt' -SimpleMatch $expected)) {
+              throw "Checksum mismatch: $($archive.Name)"
+            }
+          }
+      - name: Upload Windows preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-prism-unified-preview
+          path: |
+            dist/preview/*windows*.zip
+            dist/preview/checksums.txt
+          if-no-files-found: error

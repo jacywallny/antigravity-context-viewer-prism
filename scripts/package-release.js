@@ -72,8 +72,8 @@ const COMMON_FILES = [
 ];
 
 const PLATFORMS = [
-  { name: 'windows_amd64', scripts: ['install.bat', 'uninstall.bat', 'scripts/cli-window-helper.exe'] },
-  { name: 'windows_arm64', scripts: ['install.bat', 'uninstall.bat', 'scripts/cli-window-helper.exe'] },
+  { name: 'windows_amd64', scripts: ['install.bat', 'uninstall.bat', 'install-prism-unified.bat', 'windows-unified.js', 'scripts/windows-unified.ps1', 'scripts/cli-window-helper.exe'] },
+  { name: 'windows_arm64', scripts: ['install.bat', 'uninstall.bat', 'install-prism-unified.bat', 'windows-unified.js', 'scripts/windows-unified.ps1', 'scripts/cli-window-helper.exe'] },
   { name: 'darwin_amd64', scripts: ['install.sh', 'uninstall.sh'] },
   { name: 'darwin_arm64', scripts: ['install.sh', 'uninstall.sh'] },
   { name: 'linux_amd64', scripts: ['install.sh', 'uninstall.sh'] },

@@ -400,6 +400,9 @@ async function recoverHostInstallation(options = {}) {
     };
   }
 
+  if (options.expectedSourceSha256 && sha256File(inspected.asarPath) !== options.expectedSourceSha256) {
+    return { ok: false, action: 'retry', changed: false, reason: 'host_changed', inspected };
+  }
   let versionBackup = null;
   if (inspected.state === 'overwritten_by_host_update' || !inspected.preflight?.hasPluginTraceInUtils) {
     versionBackup = backupHostAsarByVersion({
@@ -424,6 +427,8 @@ async function recoverHostInstallation(options = {}) {
       allowIntegrityOverride: Boolean(options.allowIntegrityOverride || options.forceMacAsar),
       enforceMacIntegrityCheck: options.enforceMacIntegrityCheck,
       noHotInject,
+      expectedSourceSha256: options.expectedSourceSha256,
+      sourceStillCurrent: options.sourceStillCurrent,
       hotInjectOptions: options.hotInjectOptions || {},
       _platform: options._platform,
       _existsSync: options._existsSync,
@@ -431,6 +436,9 @@ async function recoverHostInstallation(options = {}) {
       _execFileSync: options._execFileSync
     });
   } catch (err) {
+    if (err.code === 'HOST_CHANGED') {
+      return { ok: false, action: 'retry', changed: false, reason: 'host_changed', inspected };
+    }
     if (isFileLockError(err)) {
       return {
         ok: false,

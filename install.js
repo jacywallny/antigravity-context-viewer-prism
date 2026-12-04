@@ -526,8 +526,14 @@ async function install(options = {}) {
 
     // 4. 改写前保存带有时间戳与当前实际哈希的唯一快照，用于写入失败紧急恢复
     const currentInstalledSha = sha(fs.readFileSync(installed));
+    if (options.expectedSourceSha256 && options.expectedSourceSha256 !== currentInstalledSha) {
+      throw Object.assign(new Error('Host changed before recovery started'), { code: 'HOST_CHANGED' });
+    }
     const snapshotFile = path.join(snapshotDir, `app-${version}-preinstall-${stamp}-${currentInstalledSha.slice(0, 8)}.asar`);
     fs.copyFileSync(installed, snapshotFile);
+    if (options.expectedSourceSha256 && sha(fs.readFileSync(snapshotFile)) !== currentInstalledSha) {
+      throw Object.assign(new Error('Host changed while taking the recovery snapshot'), { code: 'HOST_CHANGED' });
+    }
 
     // 5. 建立长期官方原版备份（基于当前目标路径与宿主版本严格物理隔离，若旧备份已损坏则从安全基线重建）
     const targetKey = crypto.createHash('sha256').update(path.resolve(installed)).digest('hex').slice(0, 8);
@@ -856,6 +862,7 @@ async function install(options = {}) {
       };
 
       let installCommitted = false;
+      let replacedArchive = false;
       let replacedManifest = false;
       const priorManifestBytes = fs.existsSync(manifestPath) ? fs.readFileSync(manifestPath) : null;
       const tempReplacement = path.join(path.dirname(installed), `app.asar.tmp_${stamp}`);
@@ -867,9 +874,23 @@ async function install(options = {}) {
           throw new Error('Packed temporary file checksum mismatch; aborting before touching target.');
         }
 
-        // 10. 安全原子替换目标文件
+        // Do not replace a newer official archive that arrived during packing.
+        if (options.expectedSourceSha256) {
+          let unchanged = false;
+          try {
+            unchanged = sha(fs.readFileSync(installed)) === currentInstalledSha
+              && (!options.sourceStillCurrent || options.sourceStillCurrent());
+          } catch {}
+          if (!unchanged) {
+            throw Object.assign(new Error('Host changed while preparing the recovery'), { code: 'HOST_CHANGED' });
+          }
+        }
+
+        // The watchdog requires an atomic replacement or an untouched official file.
         try {
-          fs.copyFileSync(tempReplacement, installed);
+          if (options.expectedSourceSha256) fs.renameSync(tempReplacement, installed);
+          else fs.copyFileSync(tempReplacement, installed);
+          replacedArchive = true;
           clearAsarCache(installed);
         } catch (err) {
           if (err.code === 'EBUSY' || err.code === 'EPERM') {
@@ -995,10 +1016,22 @@ async function install(options = {}) {
         return { ...manifest, liveInjected: hotInjectReport.ok, hotInjectReport };
       } catch (err) {
         // 失败回滚机制：若在改写目标后发生任何校验或保存异常，立即从快照无损回滚还原
-        if (!installCommitted && fs.existsSync(snapshotFile)) {
+        try { if (fs.existsSync(tempReplacement)) fs.unlinkSync(tempReplacement); } catch { }
+        if (!installCommitted && fs.existsSync(snapshotFile) && (!options.expectedSourceSha256 || replacedArchive)) {
           try {
-            fs.copyFileSync(snapshotFile, installed);
-            clearAsarCache(installed);
+            if (!options.expectedSourceSha256) {
+              fs.copyFileSync(snapshotFile, installed);
+              clearAsarCache(installed);
+            } else if (sha(fs.readFileSync(installed)) === manifest.patchedSha256) {
+              const rollback = `${tempReplacement}.rollback`;
+              try {
+                fs.copyFileSync(snapshotFile, rollback);
+                fs.renameSync(rollback, installed);
+                clearAsarCache(installed);
+              } finally {
+                try { if (fs.existsSync(rollback)) fs.unlinkSync(rollback); } catch { }
+              }
+            }
             if (replacedManifest) {
               if (priorManifestBytes) fs.writeFileSync(manifestPath, priorManifestBytes);
               else fs.rmSync(manifestPath, { force: true });

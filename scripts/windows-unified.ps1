@@ -1,0 +1,133 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('Install','Status','RemoveLauncher')][string]$Action = 'Install',
+    [string]$AntigravityExe = (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'),
+    [string]$PrismSource
+)
+
+$ErrorActionPreference = 'Stop'
+$sourceRoot = Split-Path -Parent $PSScriptRoot
+$root = Join-Path $env:LOCALAPPDATA 'AntigravityPrismUnified'
+$statusPath = Join-Path $root 'status.json'
+$stopRequest = Join-Path $root 'stop-requested'
+$taskName = 'Antigravity Prism Unified Recovery'
+$programs = [Environment]::GetFolderPath('Programs')
+$shortcutPath = Join-Path $programs 'Antigravity Prism.lnk'
+$statusShortcutPath = Join-Path $programs 'Antigravity Prism Recovery Status.lnk'
+$shell = New-Object -ComObject WScript.Shell
+
+function Stop-UnifiedRecovery {
+    if (-not (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue)) { return }
+    Set-Content -LiteralPath $stopRequest -Value 'stop' -Encoding ASCII
+    $deadline = [DateTime]::UtcNow.AddSeconds(12)
+    do {
+        $state = (Get-ScheduledTask -TaskName $taskName).State
+        if ($state -ne 'Running') { return }
+        Start-Sleep -Milliseconds 500
+    } while ([DateTime]::UtcNow -lt $deadline)
+    throw 'The existing recovery task is finishing its current operation. Re-run this command shortly.'
+}
+
+if ($Action -eq 'Status') {
+    Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue | Select-Object TaskName, State
+    if (Test-Path -LiteralPath $statusPath) { Get-Content -LiteralPath $statusPath -Raw }
+    return
+}
+if ($Action -eq 'RemoveLauncher') {
+    if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) {
+        Stop-UnifiedRecovery
+        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false
+    }
+    foreach ($link in @($shortcutPath, $statusShortcutPath)) {
+        if (Test-Path -LiteralPath $link -PathType Leaf) {
+            $saved = $shell.CreateShortcut($link)
+            if ($saved.Arguments.Contains($root + '\')) { Remove-Item -LiteralPath $link }
+        }
+    }
+    Write-Output 'Unified launcher removed. Existing Prism, Context Viewer and account data were kept.'
+    return
+}
+
+$nodePath = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+& $nodePath -e 'if(Number(process.versions.node.split(".")[0])<22)process.exit(1)'
+if ($LASTEXITCODE -ne 0) { throw 'Node.js 22 or newer is required.' }
+$exe = (Get-Item -LiteralPath $AntigravityExe).FullName
+if ([IO.Path]::GetFileName($exe) -ne 'Antigravity.exe') { throw 'Select Antigravity.exe, not Antigravity IDE.' }
+$asar = Join-Path (Split-Path -Parent $exe) 'resources\app.asar'
+if (-not (Test-Path -LiteralPath $asar -PathType Leaf)) { throw 'Antigravity resources\app.asar was not found.' }
+
+$theme = Join-Path $env:USERPROFILE '.gemini\config\plugins\obsidian-prism\plugin.json'
+if (-not (Test-Path -LiteralPath $theme -PathType Leaf)) {
+    if (-not $PrismSource) { $PrismSource = Join-Path $sourceRoot 'vendor\obsidian-prism' }
+    $themeInstaller = Join-Path $PrismSource 'tools\install-plugin.cjs'
+    if (-not (Test-Path -LiteralPath $themeInstaller -PathType Leaf)) {
+        throw 'Install Obsidian Prism first, or supply a trusted matching Prism source tree with -PrismSource.'
+    }
+    & $nodePath $themeInstaller --install --defer-relaunch-prompt
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $theme -PathType Leaf)) {
+        throw 'The upstream Prism installer did not complete.'
+    }
+}
+$themeVersion = (Get-Content -LiteralPath $theme -Raw | ConvertFrom-Json).version
+
+$runtime = Join-Path $root ('runtime-' + [guid]::NewGuid().ToString('N'))
+[IO.Directory]::CreateDirectory($runtime) | Out-Null
+Get-ChildItem -LiteralPath $sourceRoot -File -Filter '*.js' | Where-Object Name -NotLike '*.test.js' | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $runtime
+}
+$runtimeAssets = @('package.json','LICENSE','THIRD_PARTY_NOTICES.md','AGENTS.md','README.md','README.en.md',
+    'README.es.md','README.ko.md','README.ja.md','i18n','rehydrate','unlock')
+foreach ($asset in $runtimeAssets) { Copy-Item -LiteralPath (Join-Path $sourceRoot $asset) -Destination $runtime -Recurse }
+$runtimeScripts = Join-Path $runtime 'scripts'
+[IO.Directory]::CreateDirectory($runtimeScripts) | Out-Null
+foreach ($helper in @('cli-window-helper.exe','cli-window-helper.cs','package-release.js','check-release-manifest.js')) {
+    $inputFile = Join-Path $PSScriptRoot $helper
+    if (Test-Path -LiteralPath $inputFile -PathType Leaf) { Copy-Item -LiteralPath $inputFile -Destination $runtimeScripts }
+}
+
+$profilePath = Join-Path $env:APPDATA 'Antigravity'
+$meterData = Join-Path $env:LOCALAPPDATA 'AntigravityContextMeter'
+$configPath = Join-Path $runtime 'config.json'
+[ordered]@{exe=$exe;asarPath=$asar;stateDir=$meterData;profile=$profilePath;statusPath=$statusPath} |
+    ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
+$bridge = Join-Path $runtime 'hidden.vbs'
+@'
+Option Explicit
+Dim cmd, i, shell
+cmd = ""
+For i = 0 To WScript.Arguments.Count - 1
+  cmd = cmd & " " & Chr(34) & WScript.Arguments(i) & Chr(34)
+Next
+Set shell = CreateObject("WScript.Shell")
+WScript.Quit shell.Run(Trim(cmd), 0, True)
+'@ | Set-Content -LiteralPath $bridge -Encoding ASCII
+$runner = Join-Path $runtime 'windows-unified.js'
+$wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
+$baseArgs = '//B //Nologo "' + $bridge + '" "' + $nodePath + '" "' + $runner + '" '
+$configArg = ' "' + $configPath + '"'
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+$taskAction = New-ScheduledTaskAction -Execute $wscript -Argument ($baseArgs + 'watch' + $configArg) -WorkingDirectory $runtime
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $identity
+$principal = New-ScheduledTaskPrincipal -UserId $identity -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -StartWhenAvailable `
+    -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+Stop-UnifiedRecovery
+Register-ScheduledTask -TaskName $taskName -Action $taskAction -Trigger $trigger -Principal $principal `
+    -Settings $settings -Description 'Restores the Context Viewer patch after a compatible Antigravity update.' -Force | Out-Null
+if (Test-Path -LiteralPath $stopRequest -PathType Leaf) { Remove-Item -LiteralPath $stopRequest }
+Start-ScheduledTask -TaskName $taskName
+
+$link = $shell.CreateShortcut($shortcutPath)
+$link.TargetPath = $wscript
+$link.Arguments = $baseArgs + 'launch' + $configArg
+$link.WorkingDirectory = $runtime
+$link.IconLocation = "$exe,0"
+$link.Description = 'Open Antigravity with Obsidian Prism and Context Viewer'
+$link.Save()
+$statusLink = $shell.CreateShortcut($statusShortcutPath)
+$statusLink.TargetPath = Join-Path $env:SystemRoot 'System32\notepad.exe'
+$statusLink.Arguments = '"' + $statusPath + '"'
+$statusLink.Save()
+
+[pscustomobject]@{Theme=$themeVersion;Shortcut=$shortcutPath;RecoveryTask=$taskName;StatusFile=$statusPath}
