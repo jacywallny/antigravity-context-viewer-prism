@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feat/windows-prism-unified
+      - fix/prism-windows-antigravity-240
   workflow_dispatch:
 
 permissions:
@@ -24,7 +25,7 @@ jobs:
       - name: Test automatic recovery and validate the Windows installer
         shell: pwsh
         run: |
-          node --test windows-unified.test.js
+          node --test windows-unified.test.js windows-prism-roundtrip.test.js
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $parseErrors = $null
           $null = [System.Management.Automation.Language.Parser]::ParseFile(
@@ -65,7 +66,7 @@ jobs:
           foreach ($archive in $archives) {
             $zf = [IO.Compression.ZipFile]::OpenRead($archive.FullName)
             try {
-              foreach ($entry in 'install-prism-unified.bat','windows-unified.js','scripts/windows-unified.ps1','scripts/cli-window-helper.exe','vendor/obsidian-prism-source.zip') {
+              foreach ($entry in 'install-prism-unified.bat','windows-unified.js','scripts/windows-unified.ps1','scripts/cli-window-helper.exe','attachment_scan.py','vendor/obsidian-prism-source.zip') {
                 if (-not ($zf.Entries.FullName | Where-Object { $_ -eq $entry -or $_.EndsWith("/$entry") })) {
                   throw "Missing $entry in $($archive.Name)"
                 }
@@ -76,6 +77,22 @@ jobs:
             if (-not (Select-String -LiteralPath 'dist/preview/checksums.txt' -SimpleMatch $expected)) {
               throw "Checksum mismatch: $($archive.Name)"
             }
+          }
+      - name: Stage shipped Windows runtimes and test isolated account round trips
+        shell: pwsh
+        run: |
+          foreach ($archive in Get-ChildItem -LiteralPath 'dist/preview' -Filter '*windows*.zip') {
+            $target = Join-Path $env:RUNNER_TEMP $archive.BaseName
+            Expand-Archive -LiteralPath $archive.FullName -DestinationPath $target
+            $installer = (Get-ChildItem -LiteralPath $target -Filter 'windows-unified.ps1' -Recurse -File).FullName
+            if (@($installer).Count -ne 1) { throw "Expected one installer in $($archive.Name)" }
+            $stage = Join-Path $target 'staged-runtime'
+            $env:AG_PRISM_ARTIFACT_RUNTIME = (& "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -File $installer -Action StageRuntime -InstallRoot $stage | Out-String).Trim()
+            if ($LASTEXITCODE -or -not (Test-Path -LiteralPath $env:AG_PRISM_ARTIFACT_RUNTIME -PathType Container)) {
+              throw "Could not stage $($archive.Name)"
+            }
+            node --test windows-prism-roundtrip.test.js
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - name: Upload Windows preview
         uses: actions/upload-artifact@v4

@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Install','Check','Status','RemoveLauncher')][string]$Action = 'Install',
+    [ValidateSet('Install','Check','Status','RemoveLauncher','StageRuntime')][string]$Action = 'Install',
     [string]$AntigravityExe = (Join-Path $env:LOCALAPPDATA 'Programs\antigravity\Antigravity.exe'),
     [string]$PrismSource,
     [string]$InstallRoot = (Join-Path $env:LOCALAPPDATA 'AntigravityPrismUnified')
@@ -15,6 +15,24 @@ $taskName = 'Antigravity Prism Unified Recovery'
 $programs = [Environment]::GetFolderPath('Programs')
 $shortcutPath = Join-Path $programs 'Antigravity Prism.lnk'
 $statusShortcutPath = Join-Path $programs 'Antigravity Prism Recovery Status.lnk'
+
+function New-UnifiedRuntime {
+    $runtime = Join-Path $root ('runtime-' + [guid]::NewGuid().ToString('N'))
+    [IO.Directory]::CreateDirectory($runtime) | Out-Null
+    Get-ChildItem -LiteralPath $sourceRoot -File -Filter '*.js' | Where-Object Name -NotLike '*.test.js' | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $runtime
+    }
+    $runtimeAssets = @('package.json','attachment_scan.py','LICENSE','THIRD_PARTY_NOTICES.md','AGENTS.md','README.md','README.en.md',
+        'README.es.md','README.ko.md','README.ja.md','i18n','rehydrate','unlock')
+    foreach ($asset in $runtimeAssets) { Copy-Item -LiteralPath (Join-Path $sourceRoot $asset) -Destination $runtime -Recurse }
+    $runtimeScripts = Join-Path $runtime 'scripts'
+    [IO.Directory]::CreateDirectory($runtimeScripts) | Out-Null
+    foreach ($helper in @('cli-window-helper.exe','cli-window-helper.cs','package-release.js','check-release-manifest.js')) {
+        $inputFile = Join-Path $PSScriptRoot $helper
+        if (Test-Path -LiteralPath $inputFile -PathType Leaf) { Copy-Item -LiteralPath $inputFile -Destination $runtimeScripts }
+    }
+    return $runtime
+}
 
 function Stop-UnifiedRecovery {
     $existing = Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
@@ -63,6 +81,8 @@ if ($nodeExit -ne 0 -or -not $nodeVersionMatch.Success -or [version]$nodeVersion
     throw "Node.js 22.4 or newer is required. Detected '$nodeVersionOutput' (exit $nodeExit) at '$nodePath'."
 }
 if ($Action -eq 'Check') { Write-Output "Node.js $($nodeVersionMatch.Groups['Version'].Value)"; return }
+# Stage the same runtime as Install without registering a task or touching a profile.
+if ($Action -eq 'StageRuntime') { New-UnifiedRuntime; return }
 $exe = (Get-Item -LiteralPath $AntigravityExe).FullName
 if ([IO.Path]::GetFileName($exe) -ne 'Antigravity.exe') { throw 'Select Antigravity.exe, not Antigravity IDE.' }
 $asar = Join-Path (Split-Path -Parent $exe) 'resources\app.asar'
@@ -103,20 +123,7 @@ if (-not (Test-Path -LiteralPath $theme -PathType Leaf)) {
 }
 $themeVersion = (Get-Content -LiteralPath $theme -Raw | ConvertFrom-Json).version
 
-$runtime = Join-Path $root ('runtime-' + [guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($runtime) | Out-Null
-Get-ChildItem -LiteralPath $sourceRoot -File -Filter '*.js' | Where-Object Name -NotLike '*.test.js' | ForEach-Object {
-    Copy-Item -LiteralPath $_.FullName -Destination $runtime
-}
-$runtimeAssets = @('package.json','LICENSE','THIRD_PARTY_NOTICES.md','AGENTS.md','README.md','README.en.md',
-    'README.es.md','README.ko.md','README.ja.md','i18n','rehydrate','unlock')
-foreach ($asset in $runtimeAssets) { Copy-Item -LiteralPath (Join-Path $sourceRoot $asset) -Destination $runtime -Recurse }
-$runtimeScripts = Join-Path $runtime 'scripts'
-[IO.Directory]::CreateDirectory($runtimeScripts) | Out-Null
-foreach ($helper in @('cli-window-helper.exe','cli-window-helper.cs','package-release.js','check-release-manifest.js')) {
-    $inputFile = Join-Path $PSScriptRoot $helper
-    if (Test-Path -LiteralPath $inputFile -PathType Leaf) { Copy-Item -LiteralPath $inputFile -Destination $runtimeScripts }
-}
+$runtime = New-UnifiedRuntime
 
 $profilePath = Join-Path $env:APPDATA 'Antigravity'
 $meterData = Join-Path $env:LOCALAPPDATA 'AntigravityContextMeter'

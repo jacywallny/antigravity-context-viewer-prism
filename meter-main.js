@@ -34,13 +34,14 @@ const {
   restoreContextUnlockAsync,
   syncPricingCatalogAsync
 } = require('./meter-collector');
-const { isValidExternalUrl, compareVersions } = require('./meter-core');
+const { isValidExternalUrl } = require('./meter-core');
+const { isHostVersionAtLeast: hostVersionMeets } = require('./asar-engine');
 
 function isHostVersionAtLeast(targetVersion = '2.34.0') {
   try {
     const raw = typeof app?.getVersion === 'function' ? String(app.getVersion() || '').trim() : '';
     if (!raw) return false;
-    return compareVersions(raw, targetVersion) >= 0;
+    return hostVersionMeets(raw, targetVersion);
   } catch {
     return false;
   }
