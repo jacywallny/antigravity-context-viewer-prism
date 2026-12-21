@@ -1,13 +1,13 @@
 @echo off
 setlocal EnableExtensions
 
-set "VERSION=0.9.6"
-set "PACKAGE=antigravity-context-viewer_0.9.6_windows_amd64.zip"
-set "SHA256=7b672a922e84d64c44d1f482683dd807a37def6ecdd550556a33bfbe787680dd"
+set "VERSION=0.9.7"
+set "PACKAGE=antigravity-context-viewer_0.9.7_windows_amd64.zip"
+set "SHA256=6b335d27dc7121a52a63ae7fc715e39ec2de49ae1ef09f7cdf14690512286419"
 set "DOWNLOAD=%USERPROFILE%Downloads"
 set "ZIP=%DOWNLOAD%%PACKAGE%"
-set "DIR=%DOWNLOAD%antigravity-context-viewer-0.9.6"
-set "URL=https://github.com/jacywallny/antigravity-context-viewer-prism/releases/download/v0.9.6/%PACKAGE%"
+set "DIR=%DOWNLOAD%antigravity-context-viewer-0.9.7"
+set "URL=https://github.com/jacywallny/antigravity-context-viewer-prism/releases/download/v0.9.7/%PACKAGE%"
 
 echo.
 echo Antigravity Context Viewer %VERSION% standalone recovery

@@ -2116,10 +2116,34 @@ function createAccountsManager(options = {}) {
     atomicWriteJson(storePath, store);
   }
 
-  function commitStartupAccountSwitch(nonce, isProcessRunning = pid => {
-    try { process.kill(pid, 0); return true; }
-    catch (error) { return error.code !== 'ESRCH'; }
-  }) {
+  const STARTUP_OLD_PROCESS_EXIT_WAIT_MS = 12000;
+  const STARTUP_OLD_PROCESS_EXIT_POLL_MS = 100;
+  const STARTUP_WAIT_BUF = typeof SharedArrayBuffer === 'function'
+    ? new Int32Array(new SharedArrayBuffer(4))
+    : null;
+
+  function sleepSyncForStartup(ms) {
+    if (!STARTUP_WAIT_BUF || ms <= 0) return;
+    try { Atomics.wait(STARTUP_WAIT_BUF, 0, 0, ms); } catch { }
+  }
+
+  function commitStartupAccountSwitch(nonce, processProbe, waitOptions = {}) {
+    const hasCustomProbe = typeof processProbe === 'function';
+    const isProcessRunning = hasCustomProbe
+      ? processProbe
+      : pid => {
+        try { process.kill(pid, 0); return true; }
+        catch (error) { return error.code !== 'ESRCH'; }
+      };
+    // The injected boot hook runs before Electron's ready event. A Windows
+    // relaunch can leave the old process alive briefly, so wait for it here
+    // before consuming the one-shot switch intent. Test probes may opt out.
+    const maxWaitMs = Number.isFinite(Number(waitOptions.maxWaitMs))
+      ? Math.max(0, Number(waitOptions.maxWaitMs))
+      : (hasCustomProbe ? 0 : STARTUP_OLD_PROCESS_EXIT_WAIT_MS);
+    const pollMs = Number.isFinite(Number(waitOptions.pollMs))
+      ? Math.max(1, Number(waitOptions.pollMs))
+      : STARTUP_OLD_PROCESS_EXIT_POLL_MS;
     if (!/^[a-f0-9]{32}$/.test(nonce || '')) return false;
     const store = loadStore();
     const pending = store.autoSwitchStatus.lastResult;
@@ -2134,7 +2158,13 @@ function createAccountsManager(options = {}) {
     let result;
     try {
       const target = store.accounts[normalizeEmail(pending.toEmail)];
-      if (isProcessRunning(pending.pid)) throw new Error('旧客户端仍在运行，未写入凭据');
+      if (isProcessRunning(pending.pid)) {
+        const deadline = Date.now() + maxWaitMs;
+        while (isProcessRunning(pending.pid) && Date.now() < deadline) {
+          sleepSyncForStartup(Math.min(pollMs, Math.max(1, deadline - Date.now())));
+        }
+        if (isProcessRunning(pending.pid)) throw new Error('旧客户端仍在运行，未写入凭据');
+      }
       if (Date.now() - pending.atMs >= 120000 || !target?.credential || target.authInvalid) {
         throw new Error('切号请求已超时或账号不可用，请重新切号');
       }

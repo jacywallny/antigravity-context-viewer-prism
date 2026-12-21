@@ -261,7 +261,13 @@ test('Windows desktop switch writes once after the old process exits and waits f
   const persisted = mgr.loadStore();
   persisted.autoSwitchStatus.lastResult.pid = process.pid + 1;
   mgr.saveStore(persisted);
-  assert.equal(mgr.commitStartupAccountSwitch(request.startupNonce, () => false), true);
+  let processProbeCalls = 0;
+  assert.equal(mgr.commitStartupAccountSwitch(
+    request.startupNonce,
+    () => processProbeCalls++ === 0,
+    { maxWaitMs: 30, pollMs: 1 }
+  ), true);
+  assert.ok(processProbeCalls >= 2, 'startup commit waits for the old process to exit');
   assert.equal(mgr.commitStartupAccountSwitch(request.startupNonce, () => false), false);
   assert.equal(writes, 1);
   assert.equal((await mgr.detectCurrentActiveAccount()).email, 'a@example.com');
