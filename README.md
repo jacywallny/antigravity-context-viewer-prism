@@ -4,11 +4,13 @@
 
 给 Antigravity 桌面客户端补上上下文和用量信息. 方便查看当前会话用了多少上下文. 各模型还剩多少额度. 以及历史 Token 消耗.
 
-## 与 Obsidian Prism 搭配
+## Windows 独立版 · Antigravity 2.40.0 账号切换
 
-先按 [Obsidian Prism](https://github.com/RMvdesi/obsidian-prism) 的说明安装主题，再从本分支运行 `node cli.js install --disk-only`。通过 Prism 设置的 Antigravity 快捷方式重开客户端。检测到 Prism 后，顶栏显示「账号切换」，打开原有的账号管理、手动切号和自动切号规则。Prism 负责显示上下文和额度，Context Viewer 停止会话统计轮询，并仅在自动切号已启用或用户请求刷新时查询额度。
+完整解压 Windows ZIP，保存工作并退出 Antigravity。在解压目录运行 `node cli.js install --disk-only`，再正常启动 Antigravity。也可双击 `install.bat` 安装。手动安装会重新启用上次卸载时关闭的看板和账号切换功能。
 
-Obsidian Prism 由 RMvdesi 开发，按 GPL-3.0 发布，独立安装。此分支复用 Context Viewer 的账号功能和 Prism 的界面标记。
+打开看板的账号页即可管理账号。Windows 上的 Antigravity 2.40.0 起区分 Classic 和 Unified 两种授权。切号会重启客户端，等待客户端确认当前账号后再显示成功。旧账号无法确认授权类型时，请重新导入或授权。
+
+独立包无需 Obsidian Prism，不包含该插件、统一启动器或更新守护任务。若已单独安装 Prism，原有的「账号切换」入口仍可使用。Context Viewer 自带的可选界面翻译默认关闭。
 
 本分支由 [@jacywallny](https://github.com/jacywallny) 维护。[问题反馈](https://github.com/jacywallny/antigravity-context-viewer-prism/issues) · [版本发布](https://github.com/jacywallny/antigravity-context-viewer-prism/releases) · [Context Viewer 上游](https://github.com/elviscjn-cjn/antigravity-context-viewer)
 

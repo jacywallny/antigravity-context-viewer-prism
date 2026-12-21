@@ -375,4 +375,15 @@ function collectUnpackedPaths(asarLib, archivePath) {
   return unpacked;
 }
 
-module.exports = { loadAsarEngine, builtinAsar, collectUnpackedPaths, getRawFs, getStateDir, getAppDataDir, isIsolatedTestPath, findAsarPath };
+function isHostVersionAtLeast(version, minimum) {
+  const parts = value => /^v?(\d+)\.(\d+)\.(\d+)(?:[.+-][0-9A-Za-z.+-]+)?$/.exec(String(value || '').trim());
+  const a = parts(version);
+  const b = parts(minimum);
+  if (!a || !b) return false;
+  for (let index = 1; index <= 3; index++) {
+    if (+a[index] !== +b[index]) return +a[index] > +b[index];
+  }
+  return true;
+}
+
+module.exports = { isHostVersionAtLeast, loadAsarEngine, builtinAsar, collectUnpackedPaths, getRawFs, getStateDir, getAppDataDir, isIsolatedTestPath, findAsarPath };

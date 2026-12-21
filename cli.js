@@ -2091,7 +2091,10 @@ async function main() {
   if (cmd === 'install') {
     const meterVersion = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8')).version;
     console.log(`🚀 [Antigravity 对话上下文查看器 v${meterVersion}] 正在安装上下文可视化组件...`);
-    const diskOnly = args.includes('--disk-only') || process.env.AG_EMIT_INSTALL_META === '1';
+    const fromUpdater = process.env.AG_EMIT_INSTALL_META === '1';
+    const diskOnly = args.includes('--disk-only') || fromUpdater;
+    // A previous uninstall can leave the meter disabled, which also skips the switch startup hook.
+    const enableMeter = process.platform === 'win32' && !fromUpdater && args.includes('install');
     const liveBefore = diskOnly ? {} : await queryLiveWindow(cdpOptions);
     const bridgePrep = diskOnly ? {} : await ensureLiveBridgeIfNeeded(liveBefore, cdpOptions);
     const hotInjectOptions = {
@@ -2107,6 +2110,7 @@ async function main() {
       manifest = await install({
         path: customPath,
         backup: customBackup,
+        modules: enableMeter ? { meter: { enabled: true } } : undefined,
         force: isForce,
         allowIntegrityOverride: isForceMacAsar,
         hotInjectOptions,

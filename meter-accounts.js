@@ -15,7 +15,7 @@ const crypto = require('crypto');
 const { URL } = require('url');
 const { execFileSync, spawnSync } = require('child_process');
 
-const { getStateDir, getAppDataDir } = require('./asar-engine');
+const { getStateDir, getAppDataDir, isHostVersionAtLeast } = require('./asar-engine');
 const { buildModelQuotaSnapshot, selectPrimaryQuotaBucket, getModelPoolKey, getSharedQuotaGroupKey } = require('./meter-core');
 const {
   applyProxyEnvironment,
@@ -39,6 +39,44 @@ const OFFICIAL_OAUTH_CLIENT_PAIRS = Object.freeze([
     clientSecretSha256: 'a2ddedc84850a9c48b7e01d61700848083bf0e10fb8d6c99c496803e8b48ced0'
   }
 ]);
+// Antigravity 2.40 Windows accepts distinct Classic and Unified credential slots (#275).
+const WINDOWS_CREDENTIAL_SLOT = Object.freeze({ classic: 'antigravity', unified: 'antigravity-unified' });
+const WINDOWS_CREDENTIAL_SCOPE_RE = /^[A-Za-z0-9._-]{1,64}$/;
+
+function normalizeUnifiedWriterId(value) {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return /^[A-Za-z0-9_-]{43}$/.test(trimmed) ? trimmed : '';
+}
+
+function normalizeAuthMethod(value, fallback = '') {
+  const trimmed = typeof value === 'string' ? value.trim() : '';
+  return /^[A-Za-z0-9_.-]{1,64}$/.test(trimmed) ? trimmed : fallback;
+}
+
+function inferOAuthSlot({ oauthSlot, oauthClientKey, oauthClientId } = {}) {
+  if (oauthSlot === 'unified' || oauthSlot === 'classic') return oauthSlot;
+  const idHash = typeof oauthClientId === 'string' && oauthClientId
+    ? crypto.createHash('sha256').update(oauthClientId).digest('hex') : '';
+  const key = OFFICIAL_OAUTH_CLIENT_PAIRS.find(pair => pair.clientIdSha256 === idHash)?.key || oauthClientKey;
+  if (key === 'antigravity_enterprise' || key === 'antigravity_unified') return 'unified';
+  if (key === 'antigravity_default' || key === 'antigravity_classic') return 'classic';
+  return '';
+}
+
+function getWindowsCredentialTarget(account) {
+  if (!Object.values(WINDOWS_CREDENTIAL_SLOT).some(base => account === base ||
+      (account.startsWith(`${base}-`) && WINDOWS_CREDENTIAL_SCOPE_RE.test(account.slice(base.length + 1))))) {
+    throw new Error('不支持的 Windows Antigravity 凭据槽位');
+  }
+  return `gemini:${account}`;
+}
+
+function isWindowsSlottedHost() {
+  if (process.platform !== 'win32' || !process.versions.electron) return false;
+  const version = readJsonSafe(path.join(__dirname, 'meter-manifest.json'))?.hostVersion;
+  return isHostVersionAtLeast(version, '2.40.0');
+}
+
 const OAUTH_GOOGLE_SUFFIX = '.apps.googleusercontent.com';
 const OAUTH_SECRET_TAG = 'GOCSP' + 'X-';
 let cachedHostOAuthPairs = null;
@@ -638,7 +676,8 @@ function atomicWriteText(filePath, contents) {
 function credentialSwitchProof(nonce, credential) {
   return crypto.createHmac('sha256', nonce)
     .update(JSON.stringify([credential.accessToken || '', credential.refreshToken || '',
-      credential.expiresAt || '', credential.idToken || '']))
+      credential.expiresAt || '', credential.idToken || '', credential.oauthSlot || '',
+      credential.writerId || '', credential.authMethod || '']))
     .digest('hex');
 }
 
@@ -1066,15 +1105,32 @@ function createDefaultSystemCredentialStore(dirs = {}) {
   const jetskiTokenPath = path.join(homeDir, '.gemini', 'jetski-standalone-oauth-token');
   const cliTokenPath = path.join(homeDir, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
 
+  const agProfile = path.join(appDataDir, 'Antigravity');
+  const geminiDir = path.join(homeDir, '.gemini');
+  const unifiedTokenPath = `${jetskiTokenPath}-unified`;
+  const primaryFlag = path.join(geminiDir, 'antigravity-unified-session');
+  const appStoragePath = path.join(agProfile, 'app_storage.json');
+  const fileForSlot = { classic: jetskiTokenPath, unified: unifiedTokenPath };
+  const useWindowsSlots = dirs.windowsCredentialSlots ?? isWindowsSlottedHost();
+  const readScope = () => [path.join(agProfile, 'credential-user-scope'), path.join(geminiDir, 'antigravity', 'credential-user-scope')]
+    .map(file => { try { return fs.readFileSync(file, 'utf8').trim(); } catch { return ''; } })
+    .find(scope => WINDOWS_CREDENTIAL_SCOPE_RE.test(scope));
+  const flagPaths = scope => [primaryFlag, `${jetskiTokenPath}-unified-session`,
+    path.join(geminiDir, 'antigravity', 'antigravity-unified-session'),
+    ...(scope ? [path.join(geminiDir, `antigravity-${scope}-unified-session`),
+      path.join(geminiDir, 'antigravity', `antigravity-${scope}-unified-session`)] : [])];
+  const readRaw = file => { try { return fs.readFileSync(file, 'utf8'); } catch (e) { if (e.code === 'ENOENT') return null; throw e; } };
+  const removeFile = file => { try { fs.unlinkSync(file); } catch (e) { if (e.code !== 'ENOENT') throw e; } };
+
   return {
     getPaths() {
       return { desktopDbPath, ideDbPath, googleAccountsPath, oauthCredsPath, jetskiTokenPath, cliTokenPath };
     },
 
-    readWindowsSystemCredential(strict = false) {
+    readWindowsSystemCredential(strict = false, account = WINDOWS_CREDENTIAL_SLOT.classic) {
       if (process.platform !== 'win32') return null;
       const { output, failure } = runWindowsCredentialHelper(
-        "$v = [AgCredMan]::ReadUtf8('gemini:antigravity')\n[Console]::Out.Write('AG_CRED_OK:' + [string]$v)"
+        `$v = [AgCredMan]::ReadUtf8('${getWindowsCredentialTarget(account)}')\n[Console]::Out.Write('AG_CRED_OK:' + [string]$v)`
       );
       const prefix = 'AG_CRED_OK:';
       if (failure || !output.startsWith(prefix)) {
@@ -1087,13 +1143,13 @@ function createDefaultSystemCredentialStore(dirs = {}) {
       try { return JSON.parse(raw); } catch { return raw; }
     },
 
-    writeWindowsSystemCredential(payloadObj) {
+    writeWindowsSystemCredential(payloadObj, account = WINDOWS_CREDENTIAL_SLOT.classic) {
       if (process.platform !== 'win32') return { ok: false, skipped: true };
       const jsonStr = typeof payloadObj === 'string' ? payloadObj : JSON.stringify(payloadObj);
       const b64 = Buffer.from(jsonStr, 'utf8').toString('base64');
       const { output, failure } = runWindowsCredentialHelper(
         `$raw = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
-$ok = [AgCredMan]::WriteUtf8('gemini:antigravity', 'antigravity', $raw)
+$ok = [AgCredMan]::WriteUtf8('${getWindowsCredentialTarget(account)}', '${account}', $raw)
 if (-not $ok) { exit 2 }
 [Console]::Out.Write('AG_CRED_OK')`,
         b64
@@ -1103,15 +1159,127 @@ if (-not $ok) { exit 2 }
         : { ok: false, error: `Windows Credential Manager 写入未确认 (${failure || '缺少回执'})` };
     },
 
-    restoreWindowsSystemCredential(snapshot) {
-      if (snapshot !== null) return this.writeWindowsSystemCredential(snapshot).ok;
+    restoreWindowsSystemCredential(snapshot, account = WINDOWS_CREDENTIAL_SLOT.classic) {
+      if (snapshot !== null) return this.writeWindowsSystemCredential(snapshot, account).ok;
       const { output, failure } = runWindowsCredentialHelper(
-        "if ([AgCredMan]::Remove('gemini:antigravity')) { [Console]::Out.Write('AG_CRED_OK') }"
+        `if ([AgCredMan]::Remove('${getWindowsCredentialTarget(account)}')) { [Console]::Out.Write('AG_CRED_OK') }`
       );
       return !failure && output.trim() === 'AG_CRED_OK';
     },
 
+    readWindowsDesktopCredentials() {
+      if (!useWindowsSlots) return [];
+      const scope = readScope();
+      const order = flagPaths(scope).some(file => fs.existsSync(file)) ? ['unified', 'classic'] : ['classic', 'unified'];
+      return order.map(slot => {
+        const account = WINDOWS_CREDENTIAL_SLOT[slot];
+        const cred = this.readWindowsSystemCredential(false, account) ||
+          (scope && this.readWindowsSystemCredential(false, `${account}-${scope}`)) || readJsonSafe(fileForSlot[slot]);
+        return cred?.token?.access_token ? { ...cred, oauthSlot: slot } : null;
+      }).filter(Boolean);
+    },
+
+    applySlottedWindowsDesktopCredential(credential) {
+      const { email, oauthSlot } = credential;
+      if (!Object.hasOwn(WINDOWS_CREDENTIAL_SLOT, oauthSlot)) {
+        return { ok: false, error: '无法确认目标账号的 Classic / Unified 授权，请重新导入或授权' };
+      }
+      const expiryMs = Date.parse(credential.expiresAt);
+      if (!credential.accessToken || !credential.refreshToken || !(expiryMs > Date.now())) {
+        return { ok: false, error: '目标账号凭据缺失或已过期，请重新发起切号' };
+      }
+      const payload = {
+        token: { access_token: credential.accessToken, token_type: 'Bearer', refresh_token: credential.refreshToken,
+          expiry: new Date(expiryMs).toISOString() },
+        auth_method: normalizeAuthMethod(credential.authMethod, 'consumer'),
+        ...(oauthSlot === 'unified' ? {
+          unified: true, writer_id: normalizeUnifiedWriterId(credential.writerId) || crypto.randomBytes(32).toString('base64url')
+        } : {}),
+        ...(email ? { id_token_email: email } : {}),
+        ...(credential.idToken ? { id_token: credential.idToken } : {})
+      };
+      if (Buffer.byteLength(JSON.stringify(payload), 'utf8') > 2500) delete payload.id_token;
+      const encoded = JSON.stringify(payload);
+      if (Buffer.byteLength(encoded, 'utf8') > 2560) {
+        return { ok: false, error: '目标账号凭据超出 Windows Credential Manager 容量' };
+      }
+      const scope = readScope();
+      const secondarySlot = oauthSlot === 'unified' ? 'classic' : 'unified';
+      const target = WINDOWS_CREDENTIAL_SLOT[oauthSlot];
+      const secondary = WINDOWS_CREDENTIAL_SLOT[secondarySlot];
+      const flags = flagPaths(scope);
+      const slotBefore = new Map();
+      const fileBefore = new Map();
+      const expectedSlots = new Map();
+      const expectedFiles = new Map();
+      try {
+        for (const account of [target, secondary, ...(scope ? [`${secondary}-${scope}`] : [])]) {
+          slotBefore.set(account, this.readWindowsSystemCredential(true, account));
+        }
+        for (const file of [...Object.values(fileForSlot), ...flags, appStoragePath]) fileBefore.set(file, readRaw(file));
+        const candidateStorage = fileBefore.get(appStoragePath);
+        const appStorage = candidateStorage === null ? null : JSON.parse(candidateStorage);
+        const setSlot = (account, value) => {
+          if (slotBefore.get(account) === value) return;
+          if (this.readWindowsSystemCredential(true, account) !== slotBefore.get(account)) {
+            throw new Error('系统凭据在转写前发生变化');
+          }
+          expectedSlots.set(account, value);
+          if (!this.restoreWindowsSystemCredential(value, account) || this.readWindowsSystemCredential(true, account) !== value) {
+            throw new Error('系统凭据回读与目标不符');
+          }
+        };
+        const setFile = (file, value) => {
+          if (fileBefore.get(file) === value) return;
+          if (readRaw(file) !== fileBefore.get(file)) throw new Error('桌面登录态文件在转写前发生变化');
+          expectedFiles.set(file, value);
+          if (value === null) removeFile(file);
+          else atomicWriteText(file, value);
+          if (readRaw(file) !== value) throw new Error('桌面登录态文件回读与目标不符');
+        };
+        setSlot(target, encoded);
+        for (const account of slotBefore.keys()) if (account !== target) setSlot(account, null);
+        setFile(fileForSlot[oauthSlot], encoded);
+        setFile(fileForSlot[secondarySlot], null);
+        if (oauthSlot === 'unified') {
+          if (!flags.some(file => fileBefore.get(file) !== null)) setFile(primaryFlag, '');
+        } else {
+          for (const file of flags) setFile(file, null);
+        }
+        if (email && appStorage && Object.hasOwn(appStorage, 'agy.onboarding.lastLoginUsername') &&
+            appStorage['agy.onboarding.lastLoginUsername'] !== email) {
+          appStorage['agy.onboarding.lastLoginUsername'] = email;
+          setFile(appStoragePath, JSON.stringify(appStorage, null, 2));
+        }
+        return { ok: true };
+      } catch {
+        let rolledBack = true;
+        for (const [file, written] of [...expectedFiles].reverse()) {
+          try {
+            const original = fileBefore.get(file);
+            const actual = readRaw(file);
+            if (actual === original) continue;
+            if (actual !== written) { rolledBack = false; continue; }
+            if (original === null) removeFile(file);
+            else atomicWriteText(file, original);
+            if (readRaw(file) !== original) rolledBack = false;
+          } catch { rolledBack = false; }
+        }
+        for (const [account, written] of [...expectedSlots].reverse()) {
+          try {
+            const original = slotBefore.get(account);
+            const actual = this.readWindowsSystemCredential(true, account);
+            if (actual === original) continue;
+            if (actual !== written || !this.restoreWindowsSystemCredential(original, account) ||
+                this.readWindowsSystemCredential(true, account) !== original) rolledBack = false;
+          } catch { rolledBack = false; }
+        }
+        return { ok: false, rolledBack, error: '启动前写入或核对 Antigravity 2.40 桌面登录态失败' };
+      }
+    },
+
     applyWindowsDesktopCredential(credential) {
+      if (useWindowsSlots) return this.applySlottedWindowsDesktopCredential(credential);
       const expiryMs = Date.parse(credential.expiresAt);
       if (!credential.accessToken || !credential.refreshToken || !(expiryMs > Date.now())) {
         return { ok: false, error: '目标账号凭据缺失或已过期，请重新发起切号' };
@@ -1753,7 +1921,9 @@ function createAccountsManager(options = {}) {
   // packaged launches and restarts through a Windows directory junction.
   const stateDir = fs.realpathSync.native(configuredStateDir);
   const homeDir = options.homeDir || os.homedir();
+  const windowsCredentialSlots = options.windowsCredentialSlots ?? isWindowsSlottedHost();
   const credStore = options.credentialStore || createDefaultSystemCredentialStore({
+    windowsCredentialSlots,
     homeDir,
     appDataDir: options.appDataDir,
     desktopDbPath: options.desktopDbPath,
@@ -1968,10 +2138,11 @@ function createAccountsManager(options = {}) {
       if (Date.now() - pending.atMs >= 120000 || !target?.credential || target.authInvalid) {
         throw new Error('切号请求已超时或账号不可用，请重新切号');
       }
-      if (proof !== credentialSwitchProof(nonce, target.credential)) {
+      const oauthSlot = windowsCredentialSlots ? inferOAuthSlot(target) : '';
+      if (proof !== credentialSwitchProof(nonce, { ...target.credential, oauthSlot })) {
         throw new Error('重启前目标凭据发生变化，请重新发起切号');
       }
-      const verifiedCredential = { ...target.credential };
+      const verifiedCredential = { ...target.credential, oauthSlot, email: normalizeEmail(pending.toEmail) };
       const idEmail = decodeJwtEmail(verifiedCredential.idToken);
       if (idEmail && idEmail !== normalizeEmail(pending.toEmail)) delete verifiedCredential.idToken;
       result = credStore.applyWindowsDesktopCredential(verifiedCredential);
@@ -2051,6 +2222,9 @@ function createAccountsManager(options = {}) {
     const email = normalizeEmail(data.email);
     if (!email) throw new Error('无效账号邮箱');
     const prev = store.accounts[email] || {};
+    const oauthSlot = data.oauthSlot ?? prev.oauthSlot;
+    const writerId = normalizeUnifiedWriterId(data.credential?.writerId ?? prev.credential?.writerId);
+    const authMethod = normalizeAuthMethod(data.credential?.authMethod ?? prev.credential?.authMethod);
     const next = {
       email,
       accountScopeKey: buildAccountScopeKey(email),
@@ -2060,8 +2234,11 @@ function createAccountsManager(options = {}) {
         accessToken: data.credential?.accessToken || prev.credential?.accessToken || '',
         refreshToken: data.credential?.refreshToken || prev.credential?.refreshToken || '',
         expiresAt: data.credential?.expiresAt || prev.credential?.expiresAt || null,
-        idToken: data.credential?.idToken || prev.credential?.idToken || ''
+        idToken: data.credential?.idToken || prev.credential?.idToken || '',
+        ...(oauthSlot !== 'classic' && writerId ? { writerId } : {}),
+        ...(authMethod ? { authMethod } : {})
       },
+      ...(oauthSlot === 'classic' || oauthSlot === 'unified' ? { oauthSlot } : {}),
       projectId: data.projectId ?? prev.projectId ?? null,
       tierId: data.tierId ?? prev.tierId ?? null,
       quotaSnapshot: data.quotaSnapshot !== undefined ? data.quotaSnapshot : (prev.quotaSnapshot || null),
@@ -2257,9 +2434,17 @@ function createAccountsManager(options = {}) {
      */
     async function importFromCurrentClient() {
       const paths = credStore.getPaths();
-      const winCred = credStore.readWindowsSystemCredential();
-      const macCred = credStore.readMacKeychainCredential();
-      const osCred = winCred || macCred || null;
+      let hostEmail = '';
+      if (typeof getHostUserStatusFn === 'function') {
+        try {
+          const hs = await getHostUserStatusFn();
+          hostEmail = normalizeEmail(hs?.email || hs?.userStatus?.email || '');
+        } catch { }
+      }
+      const slotted = windowsCredentialSlots ? credStore.readWindowsDesktopCredentials?.() || [] : [];
+      const activeSlot = slotted.find(c => hostEmail && normalizeEmail(c.id_token_email || decodeJwtEmail(c.id_token)) === hostEmail)
+        || slotted[0];
+      const osCred = activeSlot || credStore.readWindowsSystemCredential() || credStore.readMacKeychainCredential();
       const dbItems = fs.existsSync(paths.desktopDbPath)
         ? readStateDbItems(paths.desktopDbPath, ['antigravityUnifiedStateSync.oauthToken'])
         : {};
@@ -2269,7 +2454,8 @@ function createAccountsManager(options = {}) {
       // Keep the token pair and its identity from the same source.
       const candidates = [
         { accessToken: osCred?.token?.access_token, refreshToken: osCred?.token?.refresh_token,
-          idToken: osCred?.id_token, expiresAt: osCred?.token?.expiry },
+          idToken: osCred?.id_token, expiresAt: osCred?.token?.expiry, oauthSlot: activeSlot?.oauthSlot,
+          writerId: normalizeUnifiedWriterId(osCred?.writer_id), authMethod: normalizeAuthMethod(osCred?.auth_method) },
         { accessToken: dbTok?.accessToken, refreshToken: dbTok?.refreshToken, idToken: dbTok?.idToken,
           expiresAt: dbTok?.expirySeconds ? new Date(dbTok.expirySeconds * 1000).toISOString() : null },
         { accessToken: cliCreds?.access_token, refreshToken: cliCreds?.refresh_token, idToken: cliCreds?.id_token,
@@ -2288,13 +2474,8 @@ function createAccountsManager(options = {}) {
       } catch {
         return { ok: false, error: '无法核验当前登录凭据的账号归属，请在 Antigravity 重新登录后再导入' };
       }
-      if (typeof getHostUserStatusFn === 'function') {
-        let hs;
-        try { hs = await getHostUserStatusFn(); } catch { }
-        const hostEmail = normalizeEmail(hs?.email || hs?.userStatus?.email || '');
-        if (hostEmail && info.email !== hostEmail) {
-          return { ok: false, error: '本地凭据与 Antigravity 当前登录账号不一致，请重新登录后再导入' };
-        }
+      if (hostEmail && info.email !== hostEmail) {
+        return { ok: false, error: '本地凭据与 Antigravity 当前登录账号不一致，请重新登录后再导入' };
       }
 
       const { email, name } = info;
@@ -2307,7 +2488,9 @@ function createAccountsManager(options = {}) {
         email,
         name,
         source: 'client_import',
-        oauthClientKey: 'antigravity_default',
+        oauthClientKey: credential.oauthSlot === 'unified' ? 'antigravity_enterprise' : 'antigravity_default',
+        oauthClientId: null,
+        oauthSlot: credential.oauthSlot || '',
         credential,
         authInvalid: false,
         authError: null,
@@ -2373,7 +2556,9 @@ function createAccountsManager(options = {}) {
           source: 'antigravity_tools_import',
           oauthClientKey: tok.oauth_client_key || 'antigravity_enterprise',
           oauthClientId: tok.client_id || null,
-          credential: { accessToken, refreshToken, expiresAt, idToken },
+          oauthSlot: inferOAuthSlot({ oauthSlot: tok.oauth_slot || (tok.unified === true ? 'unified' : ''),
+            oauthClientKey: tok.oauth_client_key, oauthClientId: tok.client_id }),
+          credential: { accessToken, refreshToken, expiresAt, idToken, writerId: tok.writer_id, authMethod: tok.auth_method },
           authInvalid: false,
           authError: null
         });
@@ -2576,6 +2761,7 @@ function createAccountsManager(options = {}) {
           email: userInfo.email,
           name: userInfo.name,
           source: 'oauth_login',
+          oauthSlot: inferOAuthSlot({ oauthClientKey: loginOAuthCfg?.key, oauthClientId: loginOAuthCfg?.clientId }),
           oauthClientKey: loginOAuthCfg?.key || 'antigravity_default',
           oauthClientId: loginOAuthCfg?.clientId || null,
           credential: {
@@ -2743,10 +2929,14 @@ function createAccountsManager(options = {}) {
           current.credential = { ...current.credential, ...refreshed };
           if (refreshed.oauthClientId) current.oauthClientId = refreshed.oauthClientId;
           if (refreshed.oauthClientKey) current.oauthClientKey = refreshed.oauthClientKey;
+          if (windowsCredentialSlots && !current.oauthSlot) {
+            current.oauthSlot = inferOAuthSlot({ oauthClientKey: refreshed.oauthClientKey,
+              oauthClientId: refreshed.oauthClientId });
+          }
           current.authInvalid = false;
           current.authError = null;
           saveStore(nextStore);
-          return refreshed;
+          return current.credential;
         } catch (e) {
           lastErr = e;
           const canRetryNextOfficialPair = (i + 1 < configsToTry.length) && (e.isClientMismatch || e.isAuthInvalid);
@@ -3357,6 +3547,16 @@ function createAccountsManager(options = {}) {
           }
           if (identity?.email !== cleanTarget) {
             freshCred = await ensureFreshTokenForAccount(cleanTarget, true, true);
+          }
+          if (windowsCredentialSlots) {
+            let current = loadStore().accounts[cleanTarget];
+            if (!current?.oauthSlot) {
+              // Older client imports labeled every credential Classic. Resolve its paired OAuth client first.
+              freshCred = await ensureFreshTokenForAccount(cleanTarget, true, true);
+              current = loadStore().accounts[cleanTarget];
+            }
+            if (!current?.oauthSlot) throw new Error('无法确认目标账号的 Classic / Unified 授权，请重新导入或授权');
+            freshCred = { ...freshCred, oauthSlot: current.oauthSlot };
           }
         }
 
