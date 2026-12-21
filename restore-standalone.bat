@@ -56,8 +56,8 @@ echo.
 echo Save your work and fully close Antigravity now.
 pause
 
-echo Recovering the plugin...
-node cli.js recover
+echo Reinstalling the plugin backend and recovering the host...
+node cli.js install --disk-only
 if errorlevel 1 goto :fail_in_dir
 
 echo.
